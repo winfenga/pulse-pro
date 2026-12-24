@@ -375,8 +375,10 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
+		kd, mk := s.rec.Retention()
 		writeJSON(w, 200, map[string]any{"status": "success", "enabled": true,
-			"current": s.rec.Current(), "sessions": s.rec.List()})
+			"current": s.rec.Current(), "sessions": s.rec.List(),
+			"retention": map[string]int{"keepDays": kd, "maxKeep": mk}})
 	case http.MethodPost:
 		writeJSON(w, 200, map[string]any{"status": "success", "current": s.rec.New()})
 	case http.MethodDelete:

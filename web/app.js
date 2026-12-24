@@ -18,6 +18,7 @@
     restLastTs: 0,
     attrSeries: [],      // 进程归因序列（/api/v1/process-history）
     attrKey: "process.cpu.util",
+    wsIntervalMs: 1000,  // WS 订阅间隔（FX-11 高频守卫用：≤100ms 自动禁用涟漪）
   };
   const BUF_CAP = 3600;
 
@@ -114,6 +115,7 @@
         .filter((e) => e.support === "supported")
         .map((e) => e.metricKey);
       keys.push("power.process.estimate");
+      state.wsIntervalMs = 1000;
       ws.send(JSON.stringify({ type: "subscribe", keys, intervalMs: 1000 }));
     };
     ws.onmessage = (ev) => {
@@ -291,6 +293,7 @@
     let t0 = Infinity, t1 = -Infinity;
     for (const p of all) { if (p.ts < t0) t0 = p.ts; if (p.ts > t1) t1 = p.ts; }
     const span = Math.max(t1 - t0, 1);
+    const fx11Pts = []; // FX-11：各系列最新点位置（涟漪锚点）
     for (const s of series) {
       let pts = windowed(s.key);
       if (prog < 1) pts = pts.slice(0, Math.max(2, Math.ceil(pts.length * prog)));
@@ -308,6 +311,7 @@
         const x = padL + (W - padL - padR) * (lp.ts - t0) / span;
         const y = padT + (H - padT - padB) * (hi - lp.v) / (hi - lo);
         ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill();
+        fx11Pts.push({ x, y, color: s.color, ts: lp.ts });
       }
     }
     // FX-12（F.3）：时间轴扫光游标指示最新数据位置
@@ -335,6 +339,37 @@
     }
     ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
     ctx.fillText(unit || "", padL, H - 6);
+    // FX-11（F.3）：最新点 350ms 涟漪扩散；高频模式（≤100ms）自动禁用避免刷屏。
+    // 按最新 ts 去重：同一数据帧只起一圈。
+    if (fxOn("FX-11") && prog >= 1 && (state.wsIntervalMs || 1000) > 100 && fx11Pts.length) {
+      let mxTs = -Infinity;
+      for (const p of all) if (p.ts > mxTs) mxTs = p.ts;
+      if (canvas._fx11Ts !== mxTs) {
+        canvas._fx11Ts = mxTs;
+        const rect = canvas.getBoundingClientRect();
+        for (const rp of fx11Pts) fxRipple(rect.left + rp.x, rect.top + rp.y, rp.color);
+      }
+    }
+  }
+  // FX-11 涟漪元素：fixed 定位在数据点处，350ms scale+fade（仅 transform/opacity，F.4）
+  function fxRipple(left, top, color) {
+    const d = document.createElement("div");
+    d.className = "fx-ripple";
+    d.style.left = left + "px";
+    d.style.top = top + "px";
+    d.style.borderColor = color;
+    document.body.append(d);
+    if (FX_HOLD) { // fxdemo=1：截图保持，只留最新 8 圈
+      // 动画 forwards 末态透明 → hold 模式改静态可见（环停在数据点上）
+      d.style.animation = "none";
+      d.style.transform = "scale(1)";
+      d.style.opacity = ".5";
+      const old = document.querySelectorAll(".fx-ripple");
+      if (old.length > 8) old[0].remove();
+      return;
+    }
+    d.addEventListener("animationend", () => d.remove());
+    setTimeout(() => d.remove(), 700); // 兜底：animationend 未触发也清理
   }
 
   // ── REST 轮询兜底：WS 断连/冻结时数据仍可达（B.5 断连状态设计） ──
@@ -511,6 +546,11 @@
   // ── M6 会话（G.1 /api/v1/sessions）：10s 轮询列表 + 新开/删除/回放链接 ──
   // FX-01（F.3）：KPI 数字 550ms tween 滚动到新值（仅视觉插值，读数不变）
   function setKpiNum(el, text, num) {
+    // FX-16（F.3）：大屏模式（KPI ≥48px）数字翻页式切换；翻页期间旧值仍可读
+    if (document.body.classList.contains("bigscreen") && fxOn("FX-16")) {
+      flipKpi(el, text, num);
+      return;
+    }
     if (!fxOn("FX-01")) { el.textContent = text; return; }
     const from = parseFloat(el.dataset.v);
     const to = num;
@@ -524,10 +564,36 @@
     };
     requestAnimationFrame(step);
   }
+  // FX-16 翻页：旧值翻出（可读，渐隐不完全）→ 新值翻入。transform+opacity，不触发布局。
+  function flipKpi(el, text, num) {
+    const from = parseFloat(el.dataset.v);
+    el.dataset.v = String(num);
+    if (isNaN(from) || from === num) { el.textContent = text; return; }
+    el.classList.remove("fx-flip-out", "fx-flip-in");
+    void el.offsetWidth;
+    el.classList.add("fx-flip-out");
+    if (FX_HOLD) { // 截图保持：停在翻出态（旧值可读，SRS F.3），250ms 后换新值文字
+      // 动画 forwards 末态易受 headless 时间线影响 → hold 模式改静态翻出角
+      el.style.animation = "none";
+      el.style.transform = "perspective(600px) rotateX(-70deg)";
+      el.style.opacity = ".55";
+      setTimeout(() => { el.textContent = text; }, 250);
+      return;
+    }
+    setTimeout(() => { // fxdemo=1 时翻页态保持 2.5s，截图可捕获
+      el.textContent = text;
+      el.classList.remove("fx-flip-out");
+      el.classList.add("fx-flip-in");
+      setTimeout(() => el.classList.remove("fx-flip-in"), FX_HOLD ? 2500 : 300);
+    }, FX_HOLD ? 2500 : 200);
+  }
 
   // ── F 附录 FX 特效层（M6 / F.3 F.4 F.6）──
   // off | subtle | cinematic；overrides（localStorage pulse_fx_overrides，如 {"FX-09":false}）优先于档位表。
   const FX_SUBTLE = ["FX-01", "FX-02", "FX-03", "FX-04", "FX-05"];
+  // fxdemo=1：验收/截图用——瞬态特效（FX-11 涟漪 / FX-16 翻页）保持可见，避免 headless
+  // 虚拟时间截止点与 350/440ms 生命周期竞态抓不到。
+  const FX_HOLD = !!params.get("fxdemo");
   const fx = { level: "off", bg: null, raf: 0, lastDraw: 0 };
   function fxOn(id) {
     let ov = {};
@@ -538,6 +604,7 @@
   }
   function fxApply() {
     document.documentElement.dataset.fx = fx.level;
+    if (FX_HOLD) document.documentElement.classList.add("fx-hold"); // 截图模式：关 FX-02 进场（headless 动画时间线不随虚拟时间走）
     const b = $("#btn-fx");
     if (b) b.textContent = "FX " + fx.level;
     let i = 0;
@@ -615,7 +682,10 @@
       const res = await api("/api/v1/sessions");
       const list = res.sessions || [];
       $("#sess-summary").textContent = res.enabled === false
-        ? "录制未开启（-record=false）" : `录制中 ${list.length} 个会话`;
+        ? "录制未开启（-record=false）"
+        : `录制中 ${list.length} 个会话` + (res.retention
+          ? `（保留 ${res.retention.keepDays > 0 ? res.retention.keepDays + " 天" : "不按天"}${res.retention.maxKeep > 0 ? " / 最新 " + res.retention.maxKeep + " 个" : ""}）`
+          : "");
       const rows = list.map((s) => `<tr><td>${s.sid}${s.active ? " ★" : ""}</td>
         <td>${s.active ? "录制中" : "已存档"}</td>
         <td>${s.node || "—"}</td><td>${s.platform || "—"}</td>
@@ -758,6 +828,30 @@
     loadAttribution(); // 归因图与曲线共用时间范围（B.5 统一时间轴）
   });
   $("#btn-bigscreen").addEventListener("click", () => document.body.classList.toggle("bigscreen"));
+  // 大屏深链（?bigscreen=1）：FX-16/17 与验收截图用
+  if (params.get("bigscreen")) document.body.classList.add("bigscreen");
+  // FX-17（F.3）：屏保式缓慢平移——大屏模式 + cinematic + 空闲 5min → 整屏 ≤2px/s 极缓平移；
+  // 任意交互立即停止。含嵌入组件（iframe）时自动禁用（SRS F.3：避免 iframe 内容被移动导致误点）。
+  fx.idleAt = Date.now();
+  fx.panStop = () => {
+    const sh = document.querySelector(".shell");
+    if (sh && sh.style.transform) sh.style.transform = "";
+  };
+  for (const ev of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"]) {
+    window.addEventListener(ev, () => { fx.idleAt = Date.now(); fx.panStop(); }, { passive: true });
+  }
+  setInterval(() => {
+    if (!document.body.classList.contains("bigscreen") || !fxOn("FX-17")
+      || document.querySelector("main iframe")) { fx.panStop(); return; }
+    if (Date.now() - fx.idleAt < 300000) { fx.panStop(); return; }
+    const sh = document.querySelector(".shell");
+    if (!sh) return;
+    const t = Date.now() / 1000;
+    // 振幅 8/6px、周期 47/71s → 最大速度 ≈1.1px/s（≤2px/s 达标）
+    const dx = 8 * Math.sin(t / 47 * Math.PI * 2);
+    const dy = 6 * Math.cos(t / 71 * Math.PI * 2);
+    sh.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+  }, 500);
   // F.4 FX 档位循环：off → subtle → cinematic（overrides 见 localStorage pulse_fx_overrides）
   $("#btn-fx").addEventListener("click", () => {
     const order = ["off", "subtle", "cinematic"];

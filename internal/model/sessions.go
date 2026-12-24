@@ -49,15 +49,82 @@ type Sessions struct {
 	start      int64
 	samples    int
 	procs      int
+	keepDays   int // 保留天数（≤0 = 不按天过期，§6.15③）
+	maxKeep    int // 只保留最新 N 个归档会话（≤0 = 不限）
 }
 
-func NewSessions(dir, node, platform string, intervalMs int64) (*Sessions, error) {
+func NewSessions(dir, node, platform string, intervalMs int64, keepDays, maxKeep int) (*Sessions, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	s := &Sessions{dir: dir, node: node, platform: platform, intervalMs: intervalMs}
+	s := &Sessions{dir: dir, node: node, platform: platform, intervalMs: intervalMs,
+		keepDays: keepDays, maxKeep: maxKeep}
 	s.rotateLocked(time.Now())
 	return s, nil
+}
+
+// Retention 保留策略（GET /api/v1/sessions 如实回报）。
+func (s *Sessions) Retention() (keepDays, maxKeep int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keepDays, s.maxKeep
+}
+
+// Prune 保留期清理（§6.15③）：按 sid 时间删过期归档会话；maxKeep>0 时只留最新 N 个。
+// 当前录制中的会话恒保留。返回删除数。
+func (s *Sessions) Prune(now time.Time) int {
+	if s.keepDays <= 0 && s.maxKeep <= 0 {
+		return 0
+	}
+	s.mu.Lock()
+	cur := s.sid
+	s.mu.Unlock()
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return 0
+	}
+	type item struct {
+		sid string
+		t   time.Time
+	}
+	items := []item{}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".ndjson") {
+			continue
+		}
+		sid := strings.TrimSuffix(name, ".ndjson")
+		if sid == cur {
+			continue
+		}
+		t, err := time.ParseInLocation("20060102-150405", sid, time.Local)
+		if err != nil {
+			continue
+		}
+		items = append(items, item{sid, t})
+	}
+	rm := map[string]bool{}
+	if s.keepDays > 0 {
+		cut := now.AddDate(0, 0, -s.keepDays)
+		for _, it := range items {
+			if it.t.Before(cut) {
+				rm[it.sid] = true
+			}
+		}
+	}
+	if s.maxKeep > 0 && len(items) > s.maxKeep {
+		sort.Slice(items, func(i, j int) bool { return items[i].t.After(items[j].t) })
+		for _, it := range items[s.maxKeep:] {
+			rm[it.sid] = true
+		}
+	}
+	n := 0
+	for sid := range rm {
+		if os.Remove(filepath.Join(s.dir, sid+".ndjson")) == nil {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Sessions) rotateLocked(now time.Time) {

@@ -304,6 +304,8 @@ body.editing #sec-capabilities, body.editing #sec-agent { display: none; }
   animation: fx-fade-in-up .5s cubic-bezier(.4, 0, .2, 1) backwards;
   animation-delay: calc(.1s + var(--fx-i, 0) * .06s);
 }
+/* fxdemo=1 截图模式：进场动画关掉（headless 下动画时间线不随虚拟时间推进，会卡 opacity 0） */
+.fx-hold .card, .fx-hold .kpi-card { animation: none !important; }
 @keyframes fx-fade-in-up {
   from { opacity: 0; transform: translateY(24px); }
   to { opacity: 1; transform: none; }
@@ -352,4 +354,28 @@ body.editing #sec-capabilities, body.editing #sec-agent { display: none; }
 @keyframes fx-toast-in {
   from { opacity: 0; transform: translateY(-6px); filter: blur(6px); }
   to { opacity: 1; transform: none; filter: blur(0); }
+}
+
+/* FX-11 新数据点涟漪（Cinematic；最新点 350ms scale+fade，仅 transform/opacity） */
+.fx-ripple {
+  position: fixed; width: 34px; height: 34px; margin: -17px 0 0 -17px;
+  border: 2px solid var(--data-1, #33BBEE); border-radius: 50%;
+  pointer-events: none; z-index: 40;
+  animation: fx-ripple .35s ease-out forwards;
+}
+@keyframes fx-ripple {
+  from { transform: scale(.15); opacity: .9; }
+  to { transform: scale(1.4); opacity: 0; }
+}
+
+/* FX-16 大屏数字翻页（bigscreen 专属；KPI ≥48px；旧值可读 → 新值翻入） */
+.fx-flip-out { animation: fx-flip-out .2s ease-in forwards; }
+.fx-flip-in { animation: fx-flip-in .24s ease-out; }
+@keyframes fx-flip-out {
+  from { transform: perspective(600px) rotateX(0); opacity: 1; }
+  to { transform: perspective(600px) rotateX(-70deg); opacity: .55; }
+}
+@keyframes fx-flip-in {
+  from { transform: perspective(600px) rotateX(60deg); opacity: .55; }
+  to { transform: perspective(600px) rotateX(0); opacity: 1; }
 }

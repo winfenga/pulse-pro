@@ -32,7 +32,10 @@
 | **M6 会话录制回放** | ✅ `internal/model/sessions.go`：`sessions/<sid>.ndjson`（meta+样本+进程+告警行）；`GET/POST/DELETE /api/v1/sessions` + `/replay?id=`；`-record` 开关；前端「会话」卡（列表/新开/删/回放 JSON）；`ReplayProvider`（E.3 五实现齐）：`-provider replay -session <文件>` 原始时间轴回放，能力清单由录制键如实生成 |
 | **M6 eBPF 下钻** | ✅ 探测三键如实：`ebpf.syscall`（bpf(2) 探针）/`ebpf.btf`（vmlinux BTF）/`ebpf.tracepoints`（tracefs）；tracefs 后台计数出样本 `ebpf.sched_switch.per_s`（source=tracefs，WSL 实测 ~87k/s）。attach 类 eBPF 仍待原生内核（附录 D.3） |
 | **M6 打包** | ✅ `Dockerfile`（golang:1.26-alpine 多阶段 → alpine 非 root）+ `install.sh`（/usr/local/bin + systemd unit）+ `Makefile`（build/test/fmt/vet/check/docker；`main.version` ldflags 注入）；WSL 无 docker，镜像构建待有 docker 的机器验 |
-| **M6 FX 特效层** | ✅ F.3/F.4/F.6：`?fx=` / 顶栏 FX 按钮循环 off→subtle→cinematic；overrides 进 `pulse_fx_overrides`；已做 FX-01/02/03/04/05/06/07/08/09/10/12/14；FX-11/13/15/16/17 预留未做（§6.15） |
+| **M6 Docker 镜像** | ✅（2026-12-24）WSL 装 docker.io 29.1.3 验过：Docker Hub 直连超时 → `daemon.json` 镜像加速（docker.xuanyuan.me 实测可达）；`pulsed:v1.0.0` 7.2MB、容器内非 root（pulse uid1000）；容器 :8440 healthz/capabilities 通；`ENV HOME=/data` + chown 修「CMD 被覆盖丢 -data → 数据目录回落 /home/pulse」；`tools/m6-docker-build.sh` 一键 |
+| **§6.15③ 会话保留期** | ✅ `-session-keep-days`（默认 7，≤0 不按天）+ `-session-max`（默认 0 不限）：`Prune` 按 sid 时间删过期 / 只留最新 N（当前录制恒留）；启动 + 每小时；`GET /api/v1/sessions` 回报 `retention`；前端会话卡显示保留期；验证 `tools/m6-keep-check.sh` / `m6-keep-max.sh` |
+| **§6.12 编辑器拖拽手验** | ✅ `?edtest=1` 合成 PointerEvent 走一遍：拖标题栏移 2 列吸附 1→3、拖角改 span 吸附 3→6、FX-05 spring=on、保存 v2 服务端落盘（colStart 3/colSpan 6/rowSpan 2）；`tools/edtest.sh`。真实鼠标手验仍建议浏览器过一遍（Edge 审批超时未实测） |
+| **M6 FX 特效层** | ✅ 2026-12-24 补做 FX-11 涟漪（350ms + ≤100ms 高频守卫）/ FX-13 拓扑流光（SMIL 恒速 70px/s + 节点同步脉冲）/ FX-15 热力 300ms 色过渡 / FX-16 大屏翻页（bigscreen 专属）/ FX-17 屏保平移（空闲 5min ≤2px/s + iframe 守卫）；**FX-01~17 全做**；`?fxdemo=1` 瞬态保持可见供截图；`?bigscreen=1` 大屏深链；存证 `docs/shot-verify-fx{11,13,15,16,17}-*.png` |
 | **§6.13③ 落盘库索引** | ✅ 关闭：分片索引 `idx-<base>.json`（key→[min,max]），Query 先查索引、无该键/区间不交整片跳过；`TestTDBShardIndex` 过 |
 
 ---
@@ -81,6 +84,11 @@
 - 坑 13：pwsh 双引号通道里嵌 `python3 -c '...f"{p[\"x\"]}"...'` 会被截断 → 复杂解析一律落成 `tools/*.py` / `*.sh` 再 `bash` 执行（`tools/m2-proc.py` 即为此）
 - 坑 14：headless 截图撞 FX-02 进场动画 → 卡面半透明/整块空白（动画没播完）→ FX 机位 `--virtual-time-budget=25000`（`tools/m6-final.sh` 第 4 参）
 - 坑 15：`Collect` 开头就持 `p.mu`（defer Unlock）→ 持锁区内再调持锁方法 = 自死锁（eBpfRate 栽过）；持锁区内直读字段
+- 坑 16：headless 的 **CSS 动画时间线不随 virtual-time-budget 推进**：FX-02 进场（backwards fill）卡 opacity 0 → 整排卡片「隐形」；fxdemo 模式加 `.fx-hold` 关进场。瞬态特效（FX-11 涟漪 350ms / FX-16 翻页 440ms）与虚拟截止点竞态 → `?fxdemo=1` 保持（涟漪留最新 8 圈静态、翻页停翻出态）
+- 坑 17：WSL 内 Docker Hub 直连超时（registry-1.docker.io i/o timeout）→ `/etc/docker/daemon.json` 配 registry-mirrors（实测 docker.xuanyuan.me 可达）；docker.io apt 包 + systemd 自启，WSL 默认 root
+- 坑 18：`docker run img -token x` 会**覆盖整条 CMD**（丢 `-data /data`）→ 数据目录回落 `/home/pulse`（adduser -H 不建 home、非 root 无写权 → permission denied 仅内存环）→ Dockerfile `ENV HOME=/data` + `mkdir -p /data && chown pulse:pulse /data`
+- 坑 19：拓扑组件在 **bigscreen-layout**（b-topo）；game-layout 没有 topology（FX-13 机位别选错）
+- 坑 20：pwsh 双引号通道嵌套第三次复现（`\"`、`2>/dev/null`、python3 -c 全被截断）→ 复杂命令一律落 `tools/*.sh` 再 `wsl bash` 执行
 
 ---
 
@@ -97,7 +105,7 @@ pulse-pro/
 ├── internal/alerts/       ← **M2 告警引擎**：规则（阈值 / 基线 kσ）、持续判定、分级、静音、事件环与落盘、人话解释模板
 ├── internal/cluster/     ← **M5 多机**：cluster.go（Aggregator：ingest 降采样 / pull 轮询 / push / Snapshot）+ mdns.go（stdlib mDNS 浏览与通告）
 ├── internal/server/       ← server.go（G.1 REST/agent + M2 `process-history`/`alerts`/`history-db` + M5 `ingest`/`nodes`/`auth` + M6 `sessions`/`sessions/replay`）+ ws.go（RFC6455 + Hub）
-├── tools/                 ← ws_selftest.js（WS 订阅自检，入参 `[port] [token]`）· ws_alert_check.js（WS `alert` 帧自检）· shoot.sh（headless 截图存证，含编辑器与 M2 机位）· reverify.sh（接手一键复验）· m2-smoke.sh / m2-smoke-linux.sh / m2-proc.py（M2 冒烟）· m2-db-check.sh / m2-db-debug.sh / m2-final-check.sh（落盘库与压实验证）· m2-alert-rules.json + m2-alerts-shot.sh + restart-m2.sh（告警演示实例 :8422 与存证）· m4-body.json（布局夹具）
+├── tools/                 ← ws_selftest.js（WS 订阅自检，入参 `[port] [token]`）· ws_alert_check.js（WS `alert` 帧自检）· shoot.sh（headless 截图存证，含编辑器与 M2 机位）· reverify.sh（接手一键复验）· m2-smoke.sh / m2-smoke-linux.sh / m2-proc.py（M2 冒烟）· m2-db-check.sh / m2-db-debug.sh / m2-final-check.sh（落盘库与压实验证）· m2-alert-rules.json + m2-alerts-shot.sh + restart-m2.sh（告警演示实例 :8422 与存证）· m4-body.json（布局夹具）· **fx-shots.sh（FX-11/13/15/16/17 截图+DOM 断言）· fx1315-shot.sh（编辑器锚点机位补拍）· fx11-tall.sh / fx13-debug.sh / fx16-debug.sh / fx16-ts.sh / fx16-seq.sh（FX 排查）· edtest.sh（编辑器拖拽验收 §6.12）· m6-keep-check.sh / m6-keep-max.sh（会话保留期）· m6-docker-build.sh（镜像探测+构建+容器冒烟）**
 ├── Dockerfile / Makefile / install.sh  ← **M6 打包发布**（多阶段镜像 / make 目标 / systemd 安装）
 └── web/                   ← embed 前端：index.html / style.css / app.js（含 **F 附录 FX 特效层**）/ editor.js（M4 编辑器 + M5 归因 stacked + FX-05 spring）/ layouts/（默认 + game/server/bigscreen 种子）
 ```
@@ -148,7 +156,7 @@ flag 全集：`-addr`（默认 0.0.0.0:8420）、`-provider auto|linux|mock`、`
 `-interval`（默认 1000ms）、`-node`、`-data`（默认 `~/.local/share/pulse`）、`-debug`（WS 帧调试日志，默认关）、
 **M2**：`-history`（默认 true，关则只用内存环）、`-alerts <json>`（规则文件，同 key+op+level 覆盖内置、其余追加）、`-compact-every`（分钟，默认 5）。
 **M5**：`-peer <url>`（汇总节点地址，push 快照）、`-peer-token`（默认同 `-token`）、`-mdns`（默认 true）、`-mdns-every`（秒，默认 30）。
-**M6**：`-record`（默认 true，会话录制到 `<data>/sessions/`）、`-session <文件>`（replay provider 的会话文件；缺省取最新）、`-provider replay`。
+**M6**：`-record`（默认 true，会话录制到 `<data>/sessions/`）、`-session <文件>`（replay provider 的会话文件；缺省取最新）、`-provider replay`、`-session-keep-days`（默认 7，≤0 不按天过期）、`-session-max`（默认 0 不限，只留最新 N 个归档）。
 
 ### 4.4 验证命令（按序）
 
@@ -241,7 +249,14 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
   - 打包：`make check`（gofmt/vet/test/build）全绿、`make build` 带 version ldflags；Dockerfile/install.sh 就绪（WSL 无 docker，镜像待验）
   - FX：`?fx=cinematic` 截图见曲线辉光 / KPI 呼吸 / 标题扫光 / 背景网格粒子层，暗色不破版；FX-01 tween 内存卡误喂原始字节 → 改喂显示值（GB）
   - 截图存证：`docs/shot-verify-m6-{sessions-light,fx-subtle-light,fx-cinematic-dark,replay-light}.png`
-  - 修过的 M6 bug（防复发）：① `Collect` 持 `p.mu` 区内调 `eBpfRate()` 自死锁（linux 实例启动即卡、无横幅）→ 持锁区直读字段；② `syscall.Syscall` 是 trap+3 参不是 4 参；③ 会话进程行需带 ts（ProcSnap）否则回放 Processes 无法按时间取最近；④ headless 截图 FX-02 动画未播完（坑 14）
+   - 修过的 M6 bug（防复发）：① `Collect` 持 `p.mu` 区内调 `eBpfRate()` 自死锁（linux 实例启动即卡、无横幅）→ 持锁区直读字段；② `syscall.Syscall` 是 trap+3 参不是 4 参；③ 会话进程行需带 ts（ProcSnap）否则回放 Processes 无法按时间取最近；④ headless 截图 FX-02 动画未播完（坑 14）
+- **清零碎轮（2026-12-24 19:05–19:35，lead）**：
+  - 接手复验 3：`reverify.sh` 全绿（gofmt/vet/build + REST 8 + M2/M5/M6 端点 + 布局往返 + linux caps + WS_OK）；`go test ./...` ok
+  - 会话保留期：种 10d/4d 旧会话 → 重启后 10d 删 4d 留；`-session-max 2` 留最新 2（MAXKEEP_OK）；API `retention` 回报；前端会话卡显示「保留 7 天」
+  - Docker：`m6-docker-build.sh` 探测镜像 → build 17 步成功 → 容器 :8440 healthz seq 递增 / caps linux / `id`=pulse uid1000 / 镜像 7.2MB；`ENV HOME=/data` 后数据目录落 `/data/.local/share/pulse`（坑 18）
+  - FX-11/13/15/16/17：`fx-shots.sh` DOM 断言 FX11/FX16/FX17/FX13/FX13-motion 全 OK + 截图 `docs/shot-verify-fx{11,13,15,16,17}-*.png`（涟漪四圈在曲线末点 + FX-10 辉光同框；拓扑 8 子域 + 光点；热力 48 桶；大屏 48px 翻页态；屏保平移 translate3d）
+  - 编辑器手验：`edtest.sh` → `move col 1->3 row 1->1 | resize span 3->6 rowSpan->2 | spring=on | saved=data:game-layout.json v2`；服务端回读 colStart 3/colSpan 6/rowSpan 2 v2；清 data 副本回种子 v1
+  - 修过的 bug（防复发）：① FX-13 机位误选 game-layout（无 topology）→ bigscreen（坑 19）；② 涟漪/翻页 forwards 末态透明 + headless 时间线竞态 → fxdemo 静态保持（坑 16）；③ FX-02 进场 headless 卡 opacity 0 → `.fx-hold`；④ edtest `colSpan0` 笔误；⑤ pwsh 嵌套坑再现（坑 20）
 
 ---
 
@@ -258,10 +273,10 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 9. KPI 6 卡 vs SRS 4.10 的 4 卡：用户口径覆盖，差异已记录在 §1；M4 面板编辑器需支持 6 卡布局
 10. headless 截图时 `$D` 变量展开不可靠（pwsh here-string 通道）→ 截图命令一律写绝对路径
 11. ~~stacked_area 的每进程历史堆叠待 M2 落库~~ ✅ 已按 `metricKey|pid` 分环 + `/api/v1/process-history` 真实历史；~~编辑器里的 stacked 组件仍是快照分带~~ ✅ M5 已接 process-history
-12. 编辑器拖拽/改尺寸为 pointer events，headless 验不了 → 需浏览器手动验收一次；flair 特效层（F 附录）字段已预留、动效未做
+12. ~~编辑器拖拽/改尺寸为 pointer events，headless 验不了~~ ✅ `?edtest=1` 合成 PointerEvent 验过（移动吸附 / span 吸附 / spring / 保存落盘）；**真实鼠标手验仍建议浏览器过一遍**（本轮 Edge 审批超时未实测）；~~flair 特效层动效未做~~ ✅ FX-01~17 全做（§0）
 13. **M2 新增遗留**：① WSL2 内无 libdrm/nvidia-smi → GPU 全 `unsupported`，需在原生 Linux 或 Windows（M7）验；② 电池 `power.watts` / `health.percent` / `time_to_empty.s` 是推导值（已标 `estimate=true` 或 partial）；③ 落盘库无索引，`Query` 线性扫文件（当前量级 OK，7 天全量回看需加天级索引）；④ 告警基线规则需 ≥`minSamples` 样本，启动前 30s 内不触发（如实跳过，不猜阈值）；⑤ `process.io.*` 用 `/proc/pid/io` 的 rchar/wchar（含页缓存读），非块层真实 IO
 14. **M5 遗留**：① `PollOnce` 用汇总节点自己的 token 拉对端——mdns/pull 节点 token 不同时 401 → 该节点指标为 null（如实；现三样全空跳过 Ingest，不造假 push 条目）；② mDNS 只做 browse + 通告（stdlib 实现），无权威应答/查询记录；③ 落盘库无索引同 #13③（M6 已加 idx）；④ 多机历史只有汇总节点侧的分钟桶（`Aggregator.Agg`，保留 3h），未与落盘库打通
-15. **M6 遗留**：① FX-11（新数据点涟漪）/FX-13（拓扑流光）/FX-15（热力过渡）/FX-16（大屏翻页）/FX-17（屏保平移）预留未做；FX-05 spring 需浏览器手验一次（headless 验不了 pointer）；② Docker 镜像构建未在 WSL 验（无 docker）；③ 会话文件无保留期/清理策略（只靠手动 DELETE 与 sid 命名）；④ eBPF attach 类（tracepoint attach + ring buffer）待原生 Linux/Windows（WSL2 CONFIG_BPF_LSM 限制，附录 D.3）；⑤ replay provider 的 Processes 取「≤ 模拟时钟最近一份」，非逐拍精确对齐
+15. **M6 遗留**：① ~~FX-11/13/15/16/17 预留未做~~ ✅ 全做；~~FX-05 spring 需浏览器手验~~ ✅ edtest 验 spring=on（真实鼠标仍建议过一遍）；② ~~Docker 镜像未在 WSL 验~~ ✅ WSL docker.io + 镜像加速验过（坑 17/18）；③ ~~会话无保留期~~ ✅ `-session-keep-days`/`-session-max`；④ eBPF attach 类（tracepoint attach + ring buffer）待原生 Linux/Windows（WSL2 CONFIG_BPF_LSM 限制，附录 D.3）；⑤ replay provider 的 Processes 取「≤ 模拟时钟最近一份」，非逐拍精确对齐
 
 ---
 
@@ -288,6 +303,10 @@ wsl -d Ubuntu -- bash "$P/tools/shoot.sh"          # 全部截图存证（含 M2
 P=/mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro
 wsl -d Ubuntu -- bash "$P/tools/m5-final.sh"       # gofmt/vet/build + :8420-:8424 五实例 + 新端点复验 + m5 截图
 wsl -d Ubuntu -- bash "$P/tools/m6-final.sh"       # M6：录制/回放/普通实例 + sessions/ebpf 断言 + m6 截图
+wsl -d Ubuntu -- bash "$P/tools/edtest.sh"          # 编辑器拖拽验收（§6.12 / FX-05）
+wsl -d Ubuntu -- bash "$P/tools/fx-shots.sh"        # FX-11/13/15/16/17 截图 + DOM 断言
+wsl -d Ubuntu -- bash "$P/tools/m6-docker-build.sh" # Docker 镜像构建 + 容器冒烟
+wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 ```
 浏览器：`http://localhost:8420/?token=demo1234`（归因堆叠 + 多维进程表）、`http://localhost:8422/?token=demo1234`（三级告警条演示）。
 浏览器：`http://localhost:8423/?token=hubtok`（汇总节点：多机总览 + 分享链接）；`http://localhost:8430/?token=m6tok&fx=cinematic`（会话卡 + FX 特效层）；`http://localhost:8431/?token=m6rp`（replay 实例）。

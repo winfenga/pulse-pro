@@ -85,7 +85,23 @@
     }
     if (c.type === "topology") {
       el.className = "ed-cbody";
-      el.innerHTML = topoSvg(c);
+      // FX-13（F.3）：拓扑流光 + 节点脉冲。签名不变（子域命中集 + FX 档位）则不重建
+      // svg——SMIL 动画不重头播放；仅就地更新节点颜色。
+      const sig = TOPO_SUBS.map(([n, re]) => n + (topoHit(c, re) ? 1 : 0)).join("")
+        + "|" + PP.fxOn("FX-13");
+      if (el.dataset.topoSig !== sig) {
+        el.innerHTML = topoSvg(c);
+        el.dataset.topoSig = sig;
+      } else {
+        const nodes = el.querySelectorAll(".topo-node");
+        TOPO_SUBS.forEach(([name, re], i) => {
+          const hit = topoHit(c, re);
+          const v = hit ? last(hit.metricKey) : null;
+          if (nodes[i]) nodes[i].setAttribute("fill", topoCol(name, hit, v));
+        });
+        const center = el.querySelector(".topo-center");
+        if (center) center.setAttribute("fill", colorOf(c));
+      }
       return;
     }
     // 图类：line / stacked_area / heatmap / sparkline → canvas
@@ -242,13 +258,30 @@
     ctx.fillText(c.metric.unit || "", 30, H - 2);
   }
 
-  function drawHeatmap(cv, c, ms) {
+  // 热力色阶（有序渐变 A→B→C→D 连续；FX-15 过渡在色阶上线性插值，不引入误导中间色）
+  const heatMix = (t) => {
+    const A = [0, 119, 187], B = [51, 187, 238], C = [250, 173, 20], D = [245, 34, 45];
+    const seg = (p, q, u) => p.map((x, i) => Math.round(x + (q[i] - x) * u));
+    return t < .5 ? seg(A, B, t * 2) : t < .75 ? seg(B, C, (t - .5) * 4) : seg(C, D, (t - .75) * 4);
+  };
+  function heatPaint(cv, c, lo, hi, colors) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = cv.clientWidth || 300, H = cv.clientHeight || 120;
     cv.width = W * dpr; cv.height = H * dpr;
     const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
-    const pts = win(c.metric.key, ms);
     const N = 48, bw = (W - 30) / N;
+    colors.forEach((rgb, i) => {
+      if (!rgb) return;
+      ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+      ctx.fillRect(30 + i * bw, 6, Math.max(1, bw - 1), H - 22);
+    });
+    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    ctx.font = "10px ui-monospace, Menlo, monospace";
+    ctx.fillText(`${c.metric.key} ${lo.toFixed(1)}–${hi.toFixed(1)}${c.metric.unit || ""} · 48 桶`, 30, H - 6);
+  }
+  function drawHeatmap(cv, c, ms) {
+    const pts = win(c.metric.key, ms);
+    const N = 48;
     const buckets = new Array(N).fill(null);
     const t0 = Date.now() - ms;
     for (const p of pts) {
@@ -258,42 +291,70 @@
     const avgs = buckets.map((b) => b ? b.reduce((a, x) => a + x, 0) / b.length : null);
     const vals = avgs.filter((x) => x != null);
     const lo = vals.length ? Math.min(...vals) : 0, hi = vals.length ? Math.max(...vals) : 1;
-    const mix = (t) => {
-      const A = [0, 119, 187], B = [51, 187, 238], C = [250, 173, 20], D = [245, 34, 45];
-      const seg = (p, q, u) => p.map((x, i) => Math.round(x + (q[i] - x) * u));
-      return t < .5 ? seg(A, B, t * 2) : t < .75 ? seg(B, C, (t - .5) * 4) : seg(C, D, (t - .75) * 4);
-    };
-    avgs.forEach((v, i) => {
-      if (v == null) return;
-      const t = hi === lo ? 0 : (v - lo) / (hi - lo);
-      const [r, g, b] = mix(t);
-      ctx.fillStyle = `rgb(${r},${g},${b})`;
-      ctx.fillRect(30 + i * bw, 6, Math.max(1, bw - 1), H - 22);
+    const target = avgs.map((v) => v == null ? null : heatMix(hi === lo ? 0 : (v - lo) / (hi - lo)));
+    const prev = cv._heatColors;
+    cv._heatColors = target;
+    // FX-15（F.3）：色值变化 300ms 过渡（上一帧色 → 目标色逐桶插值）
+    const changed = prev && prev.length === target.length && target.some((tc, i) => {
+      const pc = prev[i];
+      return tc && pc && (pc[0] !== tc[0] || pc[1] !== tc[1] || pc[2] !== tc[2]);
     });
-    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
-    ctx.font = "10px ui-monospace, Menlo, monospace";
-    ctx.fillText(`${c.metric.key} ${lo.toFixed(1)}–${hi.toFixed(1)}${c.metric.unit || ""} · 48 桶`, 30, H - 6);
+    if (PP.fxOn("FX-15") && prev && changed) {
+      const token = cv._heatAnim = (cv._heatAnim || 0) + 1;
+      const t0f = performance.now();
+      const frame = (t) => {
+        if (cv._heatAnim !== token) return; // 被更新的帧取代
+        const u = Math.min(1, (t - t0f) / 300);
+        const cur = target.map((tc, i) => {
+          const pc = prev[i];
+          if (!tc || !pc) return tc || pc;
+          return pc.map((x, k) => Math.round(x + (tc[k] - x) * u));
+        });
+        heatPaint(cv, c, lo, hi, cur);
+        if (u < 1) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+      return;
+    }
+    heatPaint(cv, c, lo, hi, target);
   }
 
+  const TOPO_SUBS = [
+    ["cpu", /cpu\./], ["memory", /memory\./], ["disk", /disk\./], ["net", /net\./],
+    ["cooling", /cooling\./], ["power", /power\./], ["gpu", /gpu\./], ["system", /system\./],
+  ];
+  const TOPO_CX = 130, TOPO_CY = 62;
+  const topoNodePos = (i) => {
+    const a = i / TOPO_SUBS.length * Math.PI * 2 - Math.PI / 2;
+    return [TOPO_CX + Math.cos(a) * 88, TOPO_CY + Math.sin(a) * 46];
+  };
+  const topoHit = (c, re) => Array.from(PP.state.caps.values())
+    .find((e) => re.test(e.metricKey) && e.support === "supported");
+  const topoCol = (name, hit, v) => hit
+    ? (v != null && v > (name === "cpu" ? 85 : 1e18) ? cssv("--status-danger", "#F5222D") : cssv("--status-ok", "#52C41A"))
+    : cssv("--text-disabled", "#525B6E");
   function topoSvg(c) {
-    const subs = [
-      ["cpu", /cpu\./], ["memory", /memory\./], ["disk", /disk\./], ["net", /net\./],
-      ["cooling", /cooling\./], ["power", /power\./], ["gpu", /gpu\./], ["system", /system\./],
-    ];
-    const cx = 130, cy = 62;
+    const fx13 = PP.fxOn("FX-13");
     let s = `<svg class="ed-topo" viewBox="0 0 260 130" xmlns="http://www.w3.org/2000/svg">`;
-    subs.forEach(([name, re], i) => {
-      const a = i / subs.length * Math.PI * 2 - Math.PI / 2;
-      const x = cx + Math.cos(a) * 88, y = cy + Math.sin(a) * 46;
-      const hit = Array.from(PP.state.caps.values()).find((e) => re.test(e.metricKey) && e.support === "supported");
+    TOPO_SUBS.forEach(([name, re], i) => {
+      const [x, y] = topoNodePos(i);
+      const hit = topoHit(c, re);
       const v = hit ? last(hit.metricKey) : null;
-      const col = hit ? (v != null && v > (name === "cpu" ? 85 : 1e18) ? cssv("--status-danger", "#F5222D") : cssv("--status-ok", "#52C41A")) : cssv("--text-disabled", "#525B6E");
-      s += `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="${cssv("--border-subtle", "#242C3D")}" stroke-width="1"/>`;
-      s += `<circle cx="${x}" cy="${y}" r="7" fill="${col}"/>`;
+      const col = topoCol(name, hit, v);
+      s += `<line x1="${TOPO_CX}" y1="${TOPO_CY}" x2="${x}" y2="${y}" stroke="${cssv("--border-subtle", "#242C3D")}" stroke-width="1"/>`;
+      // FX-13：节点脉冲（2s，全部同 dur/begin → 同步；既有状态色不变）
+      const pulse = fx13 ? `<animate attributeName="r" values="7;8.2;7" dur="2s" repeatCount="indefinite"/>` : "";
+      s += `<circle class="topo-node" cx="${x}" cy="${y}" r="7" fill="${col}">${pulse}</circle>`;
       s += `<text x="${x + 10}" y="${y + 3}" font-size="10" fill="${cssv("--text-secondary", "#8A93A6")}" font-family="monospace">${name}${hit ? " ✓" : " ✕"}</text>`;
+      // FX-13：连线流光——光点沿中心→子域路径恒速移动（70px/s，dur 随线长）
+      if (fx13) {
+        const len = Math.hypot(x - TOPO_CX, y - TOPO_CY);
+        const dur = Math.max(0.8, len / 70).toFixed(2);
+        s += `<circle class="topo-dot" r="2.2" fill="#fff" opacity="0.85"><animateMotion dur="${dur}s" repeatCount="indefinite" path="M ${TOPO_CX} ${TOPO_CY} L ${x.toFixed(1)} ${y.toFixed(1)}"/></circle>`;
+      }
     });
-    s += `<circle cx="${cx}" cy="${cy}" r="12" fill="${colorOf(c)}"/>`;
-    s += `<text x="${cx}" y="${cy + 3.5}" font-size="10" text-anchor="middle" fill="#fff" font-family="monospace">node</text></svg>`;
+    s += `<circle class="topo-center" cx="${TOPO_CX}" cy="${TOPO_CY}" r="12" fill="${colorOf(c)}"/>`;
+    s += `<text x="${TOPO_CX}" y="${TOPO_CY + 3.5}" font-size="10" text-anchor="middle" fill="#fff" font-family="monospace">node</text></svg>`;
     return s;
   }
 
@@ -585,4 +646,45 @@
   $("#ed-import").addEventListener("click", () => $("#ed-file").click());
   $("#ed-file").addEventListener("change", (ev) => ev.target.files[0] && importFile(ev.target.files[0]));
   if (q.get("edit") === "1") setEditing(true);
+  // edtest=1 验收（§6.12）：headless 下用合成 PointerEvent 走一遍拖拽移动/改尺寸/保存，
+  // 结果写 #ed-test-result（dump-dom 可取）。真实鼠标手验仍建议浏览器里过一遍。
+  if (q.get("edtest")) setTimeout(runEdTest, 2500);
+  async function runEdTest() {
+    const out = [];
+    const pe = (type, x, y, target) => target.dispatchEvent(new PointerEvent(type, {
+      clientX: x, clientY: y, bubbles: true, cancelable: true, pointerId: 1, isPrimary: true,
+    }));
+    const comp = $("#ed-canvas").children[0];
+    const c = ed.layout.components.find((x) => x.id === comp.dataset.id);
+    const rect = $("#ed-canvas").getBoundingClientRect();
+    const pitchX = (rect.width + GUTTER) / 12, pitchY = ROW_H + GUTTER;
+    const c0 = c.position.colStart, r0 = c.position.row, s0 = c.position.colSpan;
+    // 1) 拖标题栏右移 2 列
+    const head = comp.querySelector(".ed-head");
+    const hx = rect.left + 40, hy = rect.top + 10;
+    pe("pointerdown", hx, hy, head);
+    pe("pointermove", hx + pitchX * 2, hy, window);
+    pe("pointerup", hx + pitchX * 2, hy, window);
+    out.push(`move col ${c0}->${c.position.colStart} row ${r0}->${c.position.row}`);
+    // 2) 拖右下角改尺寸（span 吸附 spanAllowed）
+    const comp2 = $("#ed-canvas").children[0];
+    const c2 = ed.layout.components.find((x) => x.id === comp2.dataset.id);
+    const rs = comp2.querySelector(".ed-rs");
+    const r2 = comp2.getBoundingClientRect();
+    const rx = r2.right - 12, ry = r2.bottom - 12;
+    pe("pointerdown", rx, ry, rs);
+    pe("pointermove", rx + pitchX * 2, ry + pitchY, window);
+    pe("pointerup", rx + pitchX * 2, ry + pitchY, window);
+    out.push(`resize span ${s0}->${c2.position.colSpan} rowSpan->${c2.position.rowSpan}`);
+    // 3) FX-05 spring：落位 transform 过渡应在（360ms 内查询）
+    const nel = document.querySelector('#ed-canvas [data-id="' + c.id + '"]');
+    out.push("spring=" + (nel && (nel.style.transition || "").includes("cubic-bezier") ? "on" : "off"));
+    // 4) 保存 → 服务端版本 +1
+    await save();
+    out.push("saved=" + ed.activeName + " v" + ed.layout.version);
+    const d = document.createElement("div");
+    d.id = "ed-test-result";
+    d.textContent = out.join(" | ");
+    document.body.append(d);
+  }
 })();

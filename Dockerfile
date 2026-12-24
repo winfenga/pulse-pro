@@ -12,7 +12,9 @@ RUN go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/pulse
 
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates tzdata && adduser -D -H pulse
+ENV HOME=/data
 COPY --from=build /out/pulsed /usr/local/bin/pulsed
+RUN mkdir -p /data && chown pulse:pulse /data
 USER pulse
 WORKDIR /data
 VOLUME /data

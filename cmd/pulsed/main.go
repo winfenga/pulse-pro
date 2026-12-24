@@ -53,6 +53,8 @@ func main() {
 	mdnsEvery := flag.Int("mdns-every", 30, "mDNS 重查询间隔（秒）")
 	recordOn := flag.Bool("record", true, "会话录制（M6 / G.1 /api/v1/sessions；关则不写 sessions/）")
 	sessionPath := flag.String("session", "", "replay provider 的会话文件（-provider replay 用；默认取最新）")
+	sessKeepDays := flag.Int("session-keep-days", 7, "会话保留天数（§6.15③；≤0 = 不按天过期）")
+	sessMaxKeep := flag.Int("session-max", 0, "会话数上限：只保留最新 N 个归档（0 = 不限）")
 	flag.Parse()
 
 	if *nodeID == "" {
@@ -116,7 +118,8 @@ func main() {
 	agg := cluster.NewAggregator(*nodeID, *tok, hub)
 	var rec *model.Sessions
 	if *recordOn {
-		r, err := model.NewSessions(filepath.Join(*dataDir, "sessions"), *nodeID, prov.Platform(), int64(*interval))
+		r, err := model.NewSessions(filepath.Join(*dataDir, "sessions"), *nodeID, prov.Platform(), int64(*interval),
+			*sessKeepDays, *sessMaxKeep)
 		if err != nil {
 			log.Printf("sessions: %v（继续，不录制）", err)
 		} else {
@@ -187,6 +190,26 @@ func main() {
 				case <-t.C:
 					n, rm := tdb.Compact(time.Now())
 					dbgMain("history compact: agg=%d removed=%d", n, rm)
+				}
+			}
+		}()
+	}
+	// 会话保留期清理（§6.15③）：启动一次 + 每小时
+	if rec != nil {
+		if n := rec.Prune(time.Now()); n > 0 {
+			dbgMain("sessions prune: removed=%d", n)
+		}
+		go func() {
+			t := time.NewTicker(time.Hour)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					if n := rec.Prune(time.Now()); n > 0 {
+						dbgMain("sessions prune: removed=%d", n)
+					}
 				}
 			}
 		}()
@@ -265,7 +288,8 @@ func main() {
 		fmt.Printf("  mdns       : _pulse._tcp.local（每 %ds 重查询）\n", *mdnsEvery)
 	}
 	if rec != nil {
-		fmt.Printf("  sessions   : %s（/api/v1/sessions）\n", filepath.Join(*dataDir, "sessions"))
+		fmt.Printf("  sessions   : %s（/api/v1/sessions；保留 %dd / 上限 %d）\n",
+			filepath.Join(*dataDir, "sessions"), *sessKeepDays, *sessMaxKeep)
 	}
 	fmt.Println("──────────────────────────────────────────────")
 
