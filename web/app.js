@@ -469,6 +469,15 @@
       const res = await api("/api/v1/nodes");
       const nodes = res.nodes || [];
       $("#node-summary").textContent = `共 ${nodes.length} 个节点`;
+      // §6.14④：历史回看 node 下拉同步节点列表（本机/对端/全部）
+      const hs = $("#hist-node");
+      if (hs) {
+        const keep = hs.value;
+        hs.innerHTML = `<option value="">本机</option><option value="*">全部节点</option>`
+          + nodes.filter((n) => n.nodeId && n.nodeId !== res.self)
+            .map((n) => `<option value="${n.nodeId}">${n.nodeId}</option>`).join("");
+        if ([...hs.options].some((o) => o.value === keep)) hs.value = keep;
+      }
       const fmt1 = (v) => v == null ? "—" : v.toFixed(1);
       const rows = nodes.map((n) => {
         const ago = Math.max(0, Math.round((Date.now() - n.lastSeen) / 1000));
@@ -496,11 +505,12 @@
   async function loadHistory() {
     const key = $("#hist-key").value;
     const ms = Number($("#hist-range").value);
+    const node = ($("#hist-node") || {}).value || "";
     const now = Date.now(), from = now - ms;
     const step = ms <= 3600000 ? 5000 : ms <= 21600000 ? 60000 : 300000;
     try {
       const res = await api("/api/v1/history?keys=" + encodeURIComponent(key)
-        + "&from=" + from + "&to=" + now + "&step=" + step);
+        + "&from=" + from + "&to=" + now + "&step=" + step + "&node=" + encodeURIComponent(node));
       const pts = ((res.series || {})[key]) || [];
       const srcTxt = Object.entries(res.source || {}).map(([k, v]) => `${k}=${v}`).join(", ");
       $("#hist-status").textContent = `source=${srcTxt || "?"} · ${pts.length} 点`
@@ -866,11 +876,14 @@
   $("#node-add").addEventListener("click", () => {
     const url = $("#node-url").value.trim();
     if (!url) return;
-    apiPost("/api/v1/nodes", { url, nodeId: $("#node-id").value.trim() })
-      .then(() => { $("#node-url").value = ""; loadNodes(); });
+    apiPost("/api/v1/nodes", { url, nodeId: $("#node-id").value.trim(),
+      token: $("#node-token").value.trim() })
+      .then(() => { $("#node-url").value = ""; $("#node-token").value = ""; loadNodes(); });
   });
   $("#hist-go").addEventListener("click", loadHistory);
   $("#hist-key").addEventListener("change", loadHistory);
+  const hn = $("#hist-node");
+  if (hn) hn.addEventListener("change", loadHistory);
   $("#hist-range").addEventListener("change", loadHistory);
   $("#sess-new").addEventListener("click", () => apiPost("/api/v1/sessions", {}).then(loadSessions));
   // 只读分享链接（2.4：带过期时间；默认 1h，复制进剪贴板）

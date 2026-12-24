@@ -170,6 +170,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	series := map[string][]model.Point{}
 	src := map[string]string{}
 	warnings := []string{}
+	node := strings.TrimSpace(q.Get("node")) // §6.14④：node="" 本机 / "*" 全部 / 其余精确
 	for _, k := range keys {
 		k = strings.TrimSpace(k)
 		if k != "" {
@@ -178,7 +179,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 			src[k] = "ring"
 			// M2（§6.5）：内存环只覆盖 ~1h，区间更早的部分回落落盘库（agg 5min 桶优先）
 			if len(pts) == 0 && s.tdb != nil {
-				dpts, dsrc, warn := s.tdb.Query(k, from, to, step)
+				dpts, dsrc, warn := s.tdb.Query(k, from, to, step, node)
 				if len(dpts) > 0 {
 					series[k], src[k] = dpts, dsrc
 				}
@@ -278,7 +279,7 @@ func (s *Server) handleHistoryDB(w http.ResponseWriter, r *http.Request) {
 	if to == 0 {
 		to = now
 	}
-	pts, src, warn := s.tdb.Query(key, from, to, step)
+	pts, src, warn := s.tdb.Query(key, from, to, step, strings.TrimSpace(q.Get("node")))
 	writeJSON(w, 200, map[string]any{"status": "success", "key": key, "source": src,
 		"from": from, "to": to, "step": step, "points": pts, "warnings": warn, "stats": s.tdb.Stats()})
 }
@@ -324,6 +325,7 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			URL    string `json:"url"`
 			NodeID string `json:"nodeId"`
+			Token  string `json:"token"`
 		}
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		json.Unmarshal(b, &body)
@@ -331,7 +333,7 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]any{"status": "error", "error": "url required"})
 			return
 		}
-		n := s.agg.UpsertManual(body.NodeID, body.URL, "pull")
+		n := s.agg.UpsertManual(body.NodeID, body.URL, "pull", body.Token)
 		writeJSON(w, 200, map[string]any{"status": "success", "node": n.NodeID, "url": n.URL})
 	case http.MethodDelete:
 		key := r.URL.Query().Get("node") + "@" + r.URL.Query().Get("url")

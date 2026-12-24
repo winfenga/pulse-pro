@@ -31,10 +31,11 @@ const (
 )
 
 type TDB struct {
-	dir string
-	mu  sync.Mutex
-	fh  map[string]*os.File // 已打开的原始片句柄
-	cur string              // 当前原始片名
+	dir  string
+	mu   sync.Mutex
+	fh   map[string]*os.File // 已打开的原始片句柄
+	cur  string              // 当前原始片名
+	self string              // 本节点 id（§6.14④：node="" 过滤时匹配本机记录）
 	// idx：分片索引 base -> key -> [minTs, maxTs]（M6 遗留：Query 线性扫分片 → 先查索引）
 	idx map[string]map[string][2]int64
 }
@@ -51,6 +52,13 @@ func NewTDB(dir string) (*TDB, error) {
 }
 
 func (t *TDB) Dir() string { return t.dir }
+
+// SetSelfNode 告知本节点 id：Query 的 node=""（本机）匹配 self 或无 node 字段的记录。
+func (t *TDB) SetSelfNode(id string) {
+	t.mu.Lock()
+	t.self = id
+	t.mu.Unlock()
+}
 
 func (t *TDB) rotate(now time.Time) {
 	name := fmt.Sprintf("raw-%s.jsonl", now.Format("20060102-15"))
@@ -94,7 +102,8 @@ func (t *TDB) Append(samples []Sample) {
 			Quality  string   `json:"quality"`
 			Estimate bool     `json:"estimate,omitempty"`
 			PID      int      `json:"pid,omitempty"`
-		}{s.TS, s.MetricKey, s.Value, s.Unit, s.Quality, s.Estimate, 0}
+			Node     string   `json:"node,omitempty"`
+		}{s.TS, s.MetricKey, s.Value, s.Unit, s.Quality, s.Estimate, 0, s.NodeID}
 		if s.Attribution != nil {
 			rec.PID = s.Attribution.ProcessID
 		}
@@ -107,8 +116,10 @@ func (t *TDB) Append(samples []Sample) {
 }
 
 // Query 查询一段历史：先查聚合片（覆盖范围内即返回 source="agg"），否则查原始片（source="raw"）。
+// node：节点过滤（§6.14④ 多机历史与落盘库打通）——""=本机（node 字段为空）、
+// "*"=全部节点、其余=精确匹配（hub 汇集的对端样本带 node 落盘）。
 // 返回的 warnings 如实说明「该区间无落盘数据」等情况，不静默截断（L.3）。
-func (t *TDB) Query(key string, from, to int64, step int64) (pts []Point, src string, warnings []string) {
+func (t *TDB) Query(key string, from, to int64, step int64, node string) (pts []Point, src string, warnings []string) {
 	if step <= 0 {
 		step = defaultAggStepMs
 	}
@@ -117,12 +128,13 @@ func (t *TDB) Query(key string, from, to int64, step int64) (pts []Point, src st
 		f.Sync()
 		_ = name
 	}
+	self := t.self
 	t.mu.Unlock()
 
 	// 1) 聚合片：day 文件命名 agg-YYYYMMDD.jsonl（先查索引：无该键或区间不交 → 整片跳过）
 	days := daySpan(from, to)
 	for _, d := range days {
-		for _, r := range t.shardRecs("agg-"+d, key, from, to) {
+		for _, r := range t.shardRecs("agg-"+d, key, from, to, node, self) {
 			pts = append(pts, Point{TS: r.TS, Avg: *r.Value, N: r.N})
 		}
 	}
@@ -143,7 +155,7 @@ func (t *TDB) Query(key string, from, to int64, step int64) (pts []Point, src st
 	hours := hourSpan(from, to)
 	var raw []Point
 	for _, h := range hours {
-		for _, r := range t.shardRecs("raw-"+h, key, from, to) {
+		for _, r := range t.shardRecs("raw-"+h, key, from, to, node, self) {
 			raw = append(raw, Point{TS: r.TS, Avg: *r.Value, N: 1})
 		}
 	}
@@ -259,8 +271,8 @@ func (t *TDB) loadIndex(base, path string, live bool) map[string][2]int64 {
 	return m
 }
 
-// shardRecs 读一个分片里该键该区间的记录；索引说「无该键 / 区间不交」就整片跳过（不解析）。
-func (t *TDB) shardRecs(base, key string, from, to int64) []rec {
+// shardRecs 读一个分片里该键该节点该区间的记录；索引说「无该键 / 区间不交」就整片跳过（不解析）。
+func (t *TDB) shardRecs(base, key string, from, to int64, node, self string) []rec {
 	path := filepath.Join(t.dir, base+".jsonl")
 	if fi, err := os.Stat(path); err != nil || fi.Size() == 0 {
 		return nil
@@ -273,11 +285,22 @@ func (t *TDB) shardRecs(base, key string, from, to int64) []rec {
 	recs, _ := readRecords(path)
 	out := []rec{}
 	for _, r := range recs {
-		if r.Key == key && r.TS >= from && r.TS <= to && r.Value != nil {
+		if r.Key == key && r.TS >= from && r.TS <= to && r.Value != nil && nodeMatch(r.Node, node, self) {
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// nodeMatch：""=本机（记录 node==self 或无 node 字段）、"*"=全部、其余精确匹配。
+func nodeMatch(recNode, want, self string) bool {
+	if want == "*" {
+		return true
+	}
+	if want == "" {
+		return recNode == self || recNode == ""
+	}
+	return recNode == want
 }
 
 func (t *TDB) compactShard(path string, now time.Time) int {
@@ -287,7 +310,7 @@ func (t *TDB) compactShard(path string, now time.Time) int {
 	}
 	byKey := map[string][]rec{}
 	for _, r := range recs {
-		byKey[r.Key] = append(byKey[r.Key], r)
+		byKey[r.Key+"\x00"+r.Node] = append(byKey[r.Key+"\x00"+r.Node], r)
 	}
 	day := time.UnixMilli(recs[0].TS).Format("20060102")
 	aggPath := filepath.Join(t.dir, "agg-"+day+".jsonl")
@@ -297,15 +320,24 @@ func (t *TDB) compactShard(path string, now time.Time) int {
 	}
 	w := bufio.NewWriter(f)
 	n := 0
-	for key, list := range byKey {
+	for gk, list := range byKey {
+		key, node := gk, ""
+		if i := strings.Index(gk, "\x00"); i >= 0 {
+			key, node = gk[:i], gk[i+1:]
+		}
 		var sum, cnt float64
 		var curBucket int64
 		flush := func() {
 			if cnt == 0 {
 				return
 			}
-			w.WriteString(fmt.Sprintf(`{"ts":%d,"key":%q,"value":%g,"unit":"","quality":"available","n":%d}`+"\n",
-				curBucket, key, sum/cnt, int(cnt)))
+			if node != "" {
+				w.WriteString(fmt.Sprintf(`{"ts":%d,"key":%q,"value":%g,"unit":"","quality":"available","n":%d,"node":%q}`+"\n",
+					curBucket, key, sum/cnt, int(cnt), node))
+			} else {
+				w.WriteString(fmt.Sprintf(`{"ts":%d,"key":%q,"value":%g,"unit":"","quality":"available","n":%d}`+"\n",
+					curBucket, key, sum/cnt, int(cnt)))
+			}
 			n++
 			sum, cnt = 0, 0
 		}
@@ -337,6 +369,7 @@ type rec struct {
 	Unit    string   `json:"unit"`
 	Quality string   `json:"quality"`
 	N       int      `json:"n"`
+	Node    string   `json:"node,omitempty"`
 }
 
 func readRecords(path string) ([]rec, error) {

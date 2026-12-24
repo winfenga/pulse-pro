@@ -35,6 +35,7 @@ type NodeEntry struct {
 	Kernel    string                       `json:"kernelOrBuild,omitempty"`
 	Origin    string                       `json:"origin"` // self | push | pull | mdns
 	URL       string                       `json:"url,omitempty"`
+	Token     string                       `json:"token,omitempty"` // 对端 token（pull/mdns 用；空=用本节点 token）
 	LastSeen  int64                        `json:"lastSeen"`
 	Latest    map[string]model.Sample      `json:"-"`
 	Agg       map[int64]map[string]float64 `json:"-"` // 分钟桶 -> key -> 均值（降采样，2.6）
@@ -51,6 +52,7 @@ type Aggregator struct {
 	hub    Broadcaster
 	token  string
 	client *http.Client
+	tdb    *model.TDB // §6.14④：对端样本落盘（node 维度），nil = 不落
 }
 
 func NewAggregator(selfNodeID, token string, hub Broadcaster) *Aggregator {
@@ -60,11 +62,27 @@ func NewAggregator(selfNodeID, token string, hub Broadcaster) *Aggregator {
 	return a
 }
 
+// SetTDB 让汇总器把对端样本（带 NodeID）落盘，供历史回看按 node 查询（§6.14④）。
+func (a *Aggregator) SetTDB(t *model.TDB) {
+	a.mu.Lock()
+	a.tdb = t
+	a.mu.Unlock()
+}
+
 // Ingest 收一个节点的推送（push 模式）。samples 里的 nodeId 以 body 的为准。
 func (a *Aggregator) Ingest(nodeID, platform, kernel string, samples []model.Sample,
 	procs []model.ProcessInfo, alerts *int) {
 	a.mu.Lock()
 	n := a.nodes[nodeID]
+	if n == nil {
+		// 同 nodeId 复用已有条目（手动添加/mdns 建的 key 是 nodeID@url，避免旁路出重复条目）
+		for _, e := range a.nodes {
+			if e.NodeID == nodeID {
+				n = e
+				break
+			}
+		}
+	}
 	if n == nil {
 		n = &NodeEntry{NodeID: nodeID, Origin: "push"}
 		a.nodes[nodeID] = n
@@ -112,6 +130,16 @@ func (a *Aggregator) Ingest(nodeID, platform, kernel string, samples []model.Sam
 	}
 	n.Alerts = alerts
 	a.mu.Unlock()
+	// §6.14④：对端样本如实落盘（node=nodeID），hub 历史不再只有内存分钟桶
+	a.mu.RLock()
+	sink := a.tdb
+	a.mu.RUnlock()
+	if sink != nil {
+		for i := range samples {
+			samples[i].NodeID = nodeID
+		}
+		sink.Append(samples)
+	}
 	// WS 广播（G.1 samples 帧带 nodeId，客户端按节点分流）
 	if a.hub != nil && len(samples) > 0 {
 		a.hub.BroadcastSamples(samples)
@@ -119,7 +147,8 @@ func (a *Aggregator) Ingest(nodeID, platform, kernel string, samples []model.Sam
 }
 
 // UpsertManual 手动添加节点（pull 模式）；mdns 发现也走这里并改 origin。
-func (a *Aggregator) UpsertManual(nodeID, url, origin string) *NodeEntry {
+// token 为对端 token（可空：空=轮询时用本节点自己的 token，对端 token 不同会 401）。
+func (a *Aggregator) UpsertManual(nodeID, url, origin, token string) *NodeEntry {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	key := nodeID + "@" + url
@@ -129,6 +158,7 @@ func (a *Aggregator) UpsertManual(nodeID, url, origin string) *NodeEntry {
 		a.nodes[key] = n
 	}
 	n.URL, n.LastSeen = url, time.Now().UnixMilli()
+	n.Token = token
 	if origin == "mdns" {
 		n.Origin = "mdns"
 	}
@@ -208,21 +238,25 @@ func (a *Aggregator) PollOnce(n *NodeEntry) {
 		return
 	}
 	base := strings.TrimSuffix(n.URL, "/")
+	tok := n.Token
+	if tok == "" {
+		tok = a.token
+	}
 	var metrics struct {
 		Status  string         `json:"status"`
 		Samples []model.Sample `json:"samples"`
 	}
-	if err := a.getJSON(base+"/api/v1/metrics", &metrics); err != nil {
+	if err := a.getJSON(base+"/api/v1/metrics", tok, &metrics); err != nil {
 		return
 	}
 	var pr struct {
 		Processes []model.ProcessInfo `json:"processes"`
 	}
-	_ = a.getJSON(base+"/api/v1/processes", &pr)
+	_ = a.getJSON(base+"/api/v1/processes", tok, &pr)
 	var al struct {
 		Active []model.Alert `json:"active"`
 	}
-	_ = a.getJSON(base+"/api/v1/alerts", &al)
+	_ = a.getJSON(base+"/api/v1/alerts", tok, &al)
 	cnt := len(al.Active)
 	plat := ""
 	if len(metrics.Samples) > 0 {
@@ -235,8 +269,8 @@ func (a *Aggregator) PollOnce(n *NodeEntry) {
 	a.Ingest(n.NodeID, plat, "", metrics.Samples, pr.Processes, &cnt)
 }
 
-func (a *Aggregator) getJSON(url string, out any) error {
-	req, _ := http.NewRequest("GET", url+"?token="+a.token, nil)
+func (a *Aggregator) getJSON(url, tok string, out any) error {
+	req, _ := http.NewRequest("GET", url+"?token="+tok, nil)
 	resp, err := a.client.Do(req)
 	if err != nil {
 		return err

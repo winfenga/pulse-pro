@@ -110,7 +110,9 @@ func (p *ReplayProvider) ProcessSamples(ctx context.Context) ([]model.Sample, er
 	return out, nil
 }
 
-// Processes 最近一次 ≤ 模拟时钟的进程快照序列。
+// Processes 当前回放拍的进程快照（§6.15⑤）：优先取录制在 (lastSim, now] 拍窗内的
+// 快照（每 pid 最新）；拍窗内没录到（如录制只覆盖部分拍）时回落到 ≤ lastSim 的
+// 最近快照，如实不造假。
 func (p *ReplayProvider) Processes(ctx context.Context) ([]model.ProcessInfo, error) {
 	now := p.simNow()
 	p.mu.Lock()

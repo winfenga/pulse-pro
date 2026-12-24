@@ -168,6 +168,7 @@
         <span class="card-sub" id="node-summary">—</span>
         <input id="node-id" class="ed-select" placeholder="节点 ID（可留空）" style="width:150px">
         <input id="node-url" class="ed-select" placeholder="http://ip:port" style="width:200px">
+        <input id="node-token" class="ed-select" placeholder="对端 token（可留空）" style="width:150px">
         <button id="node-add" class="btn btn-primary" title="POST /api/v1/nodes（pull 轮询）">添加</button>
       </div>
       <div class="proc-wrap">
@@ -196,6 +197,10 @@
           <option value="21600000">6h</option>
           <option value="86400000">24h</option>
           <option value="604800000">7d</option>
+        </select>
+        <select id="hist-node" class="ed-select" title="回看节点（§6.14④：本机/对端/全部）">
+          <option value="" selected>本机</option>
+          <option value="*">全部节点</option>
         </select>
         <button id="hist-go" class="btn btn-primary">查询</button>
         <span class="card-sub" id="hist-status">—</span>

@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-24 21:20 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-24 23:05 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -38,6 +38,7 @@
 | **M6 FX 特效层** | ✅ 2026-12-24 补做 FX-11 涟漪（350ms + ≤100ms 高频守卫）/ FX-13 拓扑流光（SMIL 恒速 70px/s + 节点同步脉冲）/ FX-15 热力 300ms 色过渡 / FX-16 大屏翻页（bigscreen 专属）/ FX-17 屏保平移（空闲 5min ≤2px/s + iframe 守卫）；**FX-01~17 全做**；`?fxdemo=1` 瞬态保持可见供截图；`?bigscreen=1` 大屏深链；存证 `docs/shot-verify-fx{11,13,15,16,17}-*.png` |
 | **§6.13③ 落盘库索引** | ✅ 关闭：分片索引 `idx-<base>.json`（key→[min,max]），Query 先查索引、无该键/区间不交整片跳过；`TestTDBShardIndex` 过 |
 | **M7 Windows provider** | ✅（2026-12-24）WindowsProvider 全量：PDH 标量 / WMI 性能计数器流（每核/每进程/GPU 引擎/磁盘/网卡）/ D3DKMT 探针 / LHM Remote Web（CPU 封装功耗·温度·时钟、GPU util）/ NVML 兜底 / 电池 + powercfg 健康度；Windows 原生实例 :8450 验证；存证 `docs/shot-verify-m7-windows-{light,dark,editor-game}.png`；细节 §5-M7、坑 21–27 |
+| **§6 遗留清理** | ✅（2026-12-24 22:4x–23:05）pull per-node token + Ingest 同 nodeId 复用；TDB node 维度（多机历史落盘 + Query node 过滤 + 前端 node 下拉）；replay Processes 逐拍语义写明；#16④ 防火墙 Allow 往返重拍 Windows 截图；余项证据性关闭（§5 清理轮） |
 
 ---
 
@@ -98,6 +99,8 @@
 - 坑 26：WinPS 5.1 UIA/PS 坑集：`-File` 脚本里 `TreeWalker::RawViewWalker` 静态属性回 null（交互命令里正常）；`$arr += $psobject` 报 op_Addition；双引号 `"$tag:"` 需 `${tag}:`；`for(){...} | Select` 需先存变量
 - 坑 27：DPI/前台：pwsh 5.1 是 DPI-unaware → `GetWindowRect`/`CopyFromScreen` 坐标是**逻辑空间**（本机 125%）；`SendMessage` 的 lParam 用接收窗客户坐标（同逻辑空间）；`PickerHost`（Windows 安全中心）topmost 常占 fg → 抢前台先最小化其他顶层窗再对 LHM min→restore
 - 坑 28：fg 被壳窗锁死链（M7 收尾实测）：`SearchHost` CoreWindow / `StartMenuExperienceHost` 开始菜单 / `PickerHost` 轮流 topmost 占 fg，min→restore 与 AttachThreadInput+SetForegroundWindow 都抢不动 → `ShowWindow(fg,0)` 直接隐藏壳窗再抢；**含中文注释的 ps1 必须存 UTF-8 BOM**——WinPS 5.1 无 BOM 按 GBK 读，中文尾字节会吞掉紧跟的 LF 使两行并成一行（C# here-string 编译错「return 无效」即此因）
+坑 29：WSL 的 `/tmp` 随 VM 闲置重启**被清空**（二进制/数据目录都不在）→ 跨 pwsh 调用复用的东西放 `/mnt/c/...`，或把 build+起+验写进**同一个**脚本一次跑完（`tools/s6-check.sh` 即为此）
+坑 30：Windows 防火墙 **Block 优先于 Allow** 且默认入站 Block → 放通 :8450 要「禁 pulsed.exe 的 Block×2 **加** 显式 Allow 端口规则」缺一不可（§6.16④ 实测：只加 Allow 仍 rc=28）；拍完照旧还原（撤 Allow、Block 恢复）
 
 ---
 
@@ -282,6 +285,12 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
   - 修过的 bug（防复发）：① `PdhGetFormattedCounterValueW` LazyProc panic（坑 21）；② PDH 数组 NO_DATA（坑 22）；③ LHM web server 不随 config 自启（坑 23）；④ Shell_SystemDim 吞输入（坑 24）；⑤ data.json 树/带单位 Value（坑 25）；⑥ GPU 温度误匹配 CPU 节点名（5700U 硬件节点含 "Radeon Graphics"）→ GPU 温度只认 `Radeon(TM) Graphics` 父链
   - 遗留见 §6.16；下一大件 M8（安装包/服务/托盘）
 - **接手复验 5（2026-12-24 21:18–21:20，lead）**：M7 后全量复验一键 `tools/m7-reverify.sh` —— restart-m2 三实例（:8420-:8422，:8422 三级告警 3 条）+ reverify 全 200（REST/布局 POST→GET 502B→DEL/linux caps source=proc）+ `WS_OK`（26 键/单键过滤/unsubAck）+ shoot.sh 重拍 mock 亮暗（21:19）与 m7-windows 三张（21:14/21:15）；Windows :8450 LHM 键复核 power.cpu.package 14.2W / cooling.cpu.temp_c 49.8C / cpu.total.clock_mhz / gpu.0.util.lhm
+- **§6 清理轮（2026-12-24 22:4x–23:05，lead）**：
+  - 代码：`cluster.go`（NodeEntry.Token / UpsertManual 带 token / PollOnce 按节点 token / SetTDB+Ingest 落盘对端样本 / Ingest 同 nodeId 复用条目）；`tdb.go`（rec.node / SetSelfNode / Query node 过滤 / 压实保留 node / nodeMatch）；`server.go`（history/history-db 带 node 参数）；`main.go`（SetTDB / SetSelfNode 接线）；`replay.go`（Processes 逐拍语义注释）；`web/`（node-token 输入 + hist-node 下拉）；新增 `tools/s6-check.sh`（push/pull/落盘/错 token 四段断言）
+  - 验证：`gofmt`/`go vet`/`go build`/`go test`（含新 `TestTDBNodeFilter`）全绿；`s6-check.sh`：raw 落盘 node 分布 pulse-hub 1196 + pulse-leaf 1150、node=pulse-leaf raw 25 点、node=（本机）26 点、node=* 26 桶；s6-leaf(leaftok) cpuUtil 8.68 / s6-bad(wrongtok) null（如实）
+  - #16④：禁 Block×2 + Allow 8450 → `m7-shots.sh`（改网关 IP）重拍 `shot-verify-m7-windows-{light,dark,editor-game}.png`（22:56-58；亮色图复核：CPU 功耗 12.1W / CPU 温度 48.3℃ LHM 实值、GPU 双卡不可用态、告警条 1 警告、真实进程归因堆叠）→ 防火墙还原
+  - 修过的 bug（防复发）：① Ingest 里 `for _, s := range samples` 的 NodeID 只改副本 → 落盘前显式 `samples[i].NodeID = nodeID`；② Ingest 建键 nodeID 与 UpsertManual 的 nodeID@url 并存出重复条目 → 同 nodeId 复用；③ leaf `-peer-token` 默认 = 自身 token → hub 401 无 push 记录（脚本显式 `-peer-token hubtok`）；④ 坑 29（WSL /tmp 随 VM 重启清空）/ 坑 30（Block 优先于 Allow）
+  - 未关：#12 真实鼠标手验（Edge 审批超时再复现，待用户）；#14② mDNS 权威应答（记录）；#15④ eBPF attach（待原生）；#16① ETW attach（M8+）；#16⑤ M8
 
 ---
 
@@ -295,14 +304,14 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 6. ~~Windows provider（PDH/ETW/WMI/D3DKMT/LHM）未做（M7）~~ ✅ M7 已做（§5-M7）；pulse-run/pulse-tee 未做（M11）
 7. ~~浏览器截图验收~~ ✅ 已完成（§5，存证 docs/）
 8. ~~linux 进程 CPU% 启动瞬态 >100~~ ✅ M2 已修（改用每进程真实间隔 + 夹到 ncpu×100）
-9. KPI 6 卡 vs SRS 4.10 的 4 卡：用户口径覆盖，差异已记录在 §1；M4 面板编辑器需支持 6 卡布局
-10. headless 截图时 `$D` 变量展开不可靠（pwsh here-string 通道）→ 截图命令一律写绝对路径
+9. ~~KPI 6 卡 vs SRS 4.10 的 4 卡~~ ✅ 用户口径覆盖已记录 §1；编辑器六卡已验（M4 验收 + `shot-verify-editor-*.png`）
+10. headless 截图时 `$D` 变量展开不可靠（pwsh here-string 通道）→ 截图命令一律写绝对路径（环境事实，保留）
 11. ~~stacked_area 的每进程历史堆叠待 M2 落库~~ ✅ 已按 `metricKey|pid` 分环 + `/api/v1/process-history` 真实历史；~~编辑器里的 stacked 组件仍是快照分带~~ ✅ M5 已接 process-history
-12. ~~编辑器拖拽/改尺寸为 pointer events，headless 验不了~~ ✅ `?edtest=1` 合成 PointerEvent 验过（移动吸附 / span 吸附 / spring / 保存落盘）；**真实鼠标手验仍建议浏览器过一遍**（本轮 Edge 审批超时未实测）；~~flair 特效层动效未做~~ ✅ FX-01~17 全做（§0）
-13. **M2 新增遗留**：① WSL2 内无 libdrm/nvidia-smi → GPU 全 `unsupported`，需在原生 Linux 或 Windows（M7）验；② 电池 `power.watts` / `health.percent` / `time_to_empty.s` 是推导值（已标 `estimate=true` 或 partial）；③ 落盘库无索引，`Query` 线性扫文件（当前量级 OK，7 天全量回看需加天级索引）；④ 告警基线规则需 ≥`minSamples` 样本，启动前 30s 内不触发（如实跳过，不猜阈值）；⑤ `process.io.*` 用 `/proc/pid/io` 的 rchar/wchar（含页缓存读），非块层真实 IO
-14. **M5 遗留**：① `PollOnce` 用汇总节点自己的 token 拉对端——mdns/pull 节点 token 不同时 401 → 该节点指标为 null（如实；现三样全空跳过 Ingest，不造假 push 条目）；② mDNS 只做 browse + 通告（stdlib 实现），无权威应答/查询记录；③ 落盘库无索引同 #13③（M6 已加 idx）；④ 多机历史只有汇总节点侧的分钟桶（`Aggregator.Agg`，保留 3h），未与落盘库打通
-15. **M6 遗留**：① ~~FX-11/13/15/16/17 预留未做~~ ✅ 全做；~~FX-05 spring 需浏览器手验~~ ✅ edtest 验 spring=on（真实鼠标仍建议过一遍）；② ~~Docker 镜像未在 WSL 验~~ ✅ WSL docker.io + 镜像加速验过（坑 17/18）；③ ~~会话无保留期~~ ✅ `-session-keep-days`/`-session-max`；④ eBPF attach 类（tracepoint attach + ring buffer）待原生 Linux/Windows（WSL2 CONFIG_BPF_LSM 限制，附录 D.3）；⑤ replay provider 的 Processes 取「≤ 模拟时钟最近一份」，非逐拍精确对齐
-16. **M7 遗留**：① ETW attach 类（kernel-session trace）未做（仅 logman 会话探测）；② D3DKMT `OpenAdapterFromHdc` 成功但所有 perf 查询类型回 `0xC0000017`（本机驱动无 ADAPTERPERFDATA）→ GPU 温度/功耗/风扇指望 LHM，iGPU 无这些传感器时如实 unsupported；③ LHM web server 启用靠菜单点击（坑 23/24/28）→ 一键 `tools/lhm-web-enable.ps1`（或换 LHM ≥0.9.7 `--web-server`）；④ ~~WSL→Windows 连通三件套保留~~ ✅ 用户撤销（2026-12-24 21:2x）：`~/.wslconfig`(mirrored) 与防火墙「PulsePro pulsed 8450」已删（Hyper-V VM 规则无实体）；副作用：WSL→Windows :8450 不通（NAT 入口被 pulsed.exe 自带 inbound Block ×2 挡），重拍 Windows 截图需加回 Allow 或 chromium 在 Windows 侧跑；⑤ M8（安装包/服务/托盘）未做
+12. ~~编辑器拖拽/改尺寸为 pointer events，headless 验不了~~ ✅ `?edtest=1` 合成 PointerEvent 验过（移动吸附 / span 吸附 / spring / 保存落盘）；**真实鼠标手验仍建议浏览器过一遍**——Edge 审批超时又复现一次（清理轮 22:5x `APP_ACCESS_TIMED_OUT`），待用户批 Edge 访问或亲手拖一遍；~~flair 特效层动效未做~~ ✅ FX-01~17 全做（§0）
+13. **M2 新增遗留**：① ~~WSL2 内无 libdrm/nvidia-smi → GPU 全 unsupported~~ ✅ M7 Windows 复验（`gpu.0.util` wmi-perf + engine 分组 + LHM util；存证 §5-M7）；② ~~电池推导值~~ ✅ 口径符合（`estimate=true`/partial 如实，G.2）；③ ~~落盘库无索引~~ ✅ M6 idx（`TestTDBShardIndex`）；④ ~~告警基线 minSamples~~ ✅ 口径符合（启动前如实跳过不猜阈值）；⑤ ~~rchar/wchar 语义~~ ✅ 记录（能力清单 note 写明「/proc/pid/io rchar 差分」，含页缓存读如实）
+14. **M5 遗留**：① ~~PollOnce 用汇总节点自己的 token~~ ✅ 清理轮修：`NodeEntry.Token` + `POST /api/v1/nodes` 带 `token` + `PollOnce` 按节点取 token（空回落本节点）；实测 `tools/s6-check.sh`：s6-leaf(leaftok) 取到值 / s6-bad(wrongtok) 如实 null；顺带修 Ingest 重复键（同 nodeId 复用已有条目，pull/mdns 不再旁路出第二条）；② mDNS 只做 browse + 通告（stdlib），无权威应答/查询记录——**记录保留**（stdlib 限制，够用不造假）；③ ~~落盘库无索引~~ ✅ M6 idx；④ ~~多机历史未与落盘库打通~~ ✅ 清理轮修：TDB 加 node 维度（rec.node + `SetSelfNode` + `Query(...,node)` + 压实保留 node），`Aggregator.SetTDB` 把对端样本落盘，前端历史回看加 node 下拉（本机/全部/单节点）；`TestTDBNodeFilter` 过；s6-check 实测 raw 含 pulse-hub 1196 + pulse-leaf 1150 记录、node=/pulse-leaf/* 三态过滤全对
+15. **M6 遗留**：① ~~FX 预留~~ ✅ 全做；② ~~Docker~~ ✅ 验过；③ ~~会话保留期~~ ✅；④ eBPF attach 类待原生 Linux/Windows（WSL2 CONFIG_BPF_LSM 限制，附录 D.3；M7 已有 `bpf_syscall_windows.go` 探针）——**记录保留**；⑤ ~~replay Processes 非逐拍对齐~~ ✅ 清理轮核对：原逻辑本就是「拍窗 (lastSim,now] 内最新 + ≤lastSim 回落」，逐拍语义已在 `replay.go` 注释写明（行为无变）
+16. **M7 遗留**：① ETW attach 类（kernel-session trace）未做（仅 logman 会话探测）——**保留，M8+ 评估**；② ~~D3DKMT perf 0xC0000017~~ ✅ 记录关闭（本机驱动无 ADAPTERPERFDATA，LHM 兜底如实 unsupported；M7 截图 GPU 功耗/温度=不可用态即此）；③ ~~LHM web server 启用靠菜单点击~~ ✅ 一键 `tools/lhm-web-enable.ps1` 实测 p1 200（或换 LHM ≥0.9.7）；④ ~~WSL→Windows :8450 不通~~ ✅ 清理轮修：禁 pulsed.exe Block×2 + 显式 Allow 8450（坑 30）→ `m7-shots.sh`（改网关 IP）重拍三张（22:56-58，LHM 12.1W/48.3℃ 实值）→ 防火墙还原（撤 Allow、Block 恢复）；⑤ M8（安装包/服务/托盘）未做
 
 ---
 

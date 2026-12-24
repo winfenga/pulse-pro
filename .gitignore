@@ -4,3 +4,14 @@ pulsed.exe
 data/
 data-win/
 *.log
+# LHM 菜单调试残留（M7 收尾 / §6 清理轮噪音，坑 23/24/28 的中间件）
+tools/lhm/
+tools/lhm-*.png
+tools/lhm-*.ps1
+tools/lhm-*.sh
+tools/menu*.out.txt
+tools/ps-parse.ps1
+tools/t-raw.ps1
+tools/wb.cs
+win-run.err
+docs/edge-test.png

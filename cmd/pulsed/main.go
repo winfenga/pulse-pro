@@ -103,6 +103,7 @@ func main() {
 			log.Printf("history db: %v（继续，仅用内存环）", err)
 		} else {
 			tdb = t
+			tdb.SetSelfNode(*nodeID) // §6.14④：node="" 过滤匹配本机
 		}
 	}
 	rules := alerts.DefaultRules()
@@ -116,6 +117,9 @@ func main() {
 	}
 	engine := alerts.New(rules, *dataDir)
 	agg := cluster.NewAggregator(*nodeID, *tok, hub)
+	if tdb != nil {
+		agg.SetTDB(tdb) // §6.14④：多机汇集样本与落盘库打通
+	}
 	var rec *model.Sessions
 	if *recordOn {
 		r, err := model.NewSessions(filepath.Join(*dataDir, "sessions"), *nodeID, prov.Platform(), int64(*interval),
@@ -247,7 +251,7 @@ func main() {
 					return
 				case <-t.C:
 					for _, p := range browse.Peers() {
-						agg.UpsertManual(p.NodeID, fmt.Sprintf("http://%s:%d", p.Host, p.Port), "mdns")
+						agg.UpsertManual(p.NodeID, fmt.Sprintf("http://%s:%d", p.Host, p.Port), "mdns", "")
 					}
 				}
 			}
