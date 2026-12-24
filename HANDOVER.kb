@@ -280,6 +280,7 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
   - 截图存证：`docs/shot-verify-m7-windows-{light,dark,editor-game}.png`（21:15 重拍，亮色含 LHM 功耗 11.7W/温度 50.3℃、GPU 功耗不可用态）
   - 修过的 bug（防复发）：① `PdhGetFormattedCounterValueW` LazyProc panic（坑 21）；② PDH 数组 NO_DATA（坑 22）；③ LHM web server 不随 config 自启（坑 23）；④ Shell_SystemDim 吞输入（坑 24）；⑤ data.json 树/带单位 Value（坑 25）；⑥ GPU 温度误匹配 CPU 节点名（5700U 硬件节点含 "Radeon Graphics"）→ GPU 温度只认 `Radeon(TM) Graphics` 父链
   - 遗留见 §6.16；下一大件 M8（安装包/服务/托盘）
+- **接手复验 5（2026-12-24 21:18–21:20，lead）**：M7 后全量复验一键 `tools/m7-reverify.sh` —— restart-m2 三实例（:8420-:8422，:8422 三级告警 3 条）+ reverify 全 200（REST/布局 POST→GET 502B→DEL/linux caps source=proc）+ `WS_OK`（26 键/单键过滤/unsubAck）+ shoot.sh 重拍 mock 亮暗（21:19）与 m7-windows 三张（21:14/21:15）；Windows :8450 LHM 键复核 power.cpu.package 14.2W / cooling.cpu.temp_c 49.8C / cpu.total.clock_mhz / gpu.0.util.lhm
 
 ---
 
