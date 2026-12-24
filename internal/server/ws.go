@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strings"
@@ -120,13 +121,36 @@ func (c *wsConn) ReadFrame() (byte, []byte, error) {
 
 func (c *wsConn) Close() error { return c.conn.Close() }
 
+// 调试开关（§6.1）：WS 帧/发送/ack 日志默认关，pulsed -debug 打开。
+var (
+	debugMu sync.RWMutex
+	debugWS bool
+)
+
+// SetDebug 开启/关闭 WS 调试日志。
+func SetDebug(on bool) {
+	debugMu.Lock()
+	debugWS = on
+	debugMu.Unlock()
+}
+
+func dbg(format string, v ...any) {
+	debugMu.RLock()
+	on := debugWS
+	debugMu.RUnlock()
+	if on {
+		log.Printf(format, v...)
+	}
+}
+
 // Client 一个 WebSocket 连接：订阅键集合 + 发送队列。
 type Client struct {
 	ws     *wsConn
 	hub    *Hub
 	send   chan []byte
 	mu     sync.Mutex
-	keys   map[string]bool // 空 = 全部
+	keys   map[string]bool // 订阅键（allSub=false 时生效）
+	allSub bool            // §6.2：subscribe(空)=全订阅；unsubscribe 清空并取消
 	closed chan struct{}
 	once   sync.Once
 }
@@ -138,18 +162,28 @@ func (c *Client) subscribe(keys []string) {
 	for _, k := range keys {
 		c.keys[k] = true
 	}
+	c.allSub = len(c.keys) == 0 // G.1：空 keys = 订阅全部
+}
+
+// unsubscribe（§6.2）：清空键并取消全订阅，之后不再推送 samples。
+func (c *Client) unsubscribe() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.keys = map[string]bool{}
+	c.allSub = false
 }
 
 func (c *Client) filter(samples []model.Sample) []model.Sample {
 	c.mu.Lock()
-	all := len(c.keys) == 0
+	all := c.allSub
+	keys := c.keys
 	c.mu.Unlock()
 	if all {
 		return samples
 	}
 	out := make([]model.Sample, 0, len(samples))
 	for _, s := range samples {
-		if c.keys[s.MetricKey] {
+		if keys[s.MetricKey] {
 			out = append(out, s)
 		}
 	}

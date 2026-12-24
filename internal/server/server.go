@@ -338,7 +338,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 				if !ok {
 					return
 				}
-				log.Printf("ws send %d bytes", len(msg))
+				dbg("ws send %d bytes", len(msg))
 				if err := ws.writeText(msg); err != nil {
 					log.Printf("ws send err: %v", err)
 					return
@@ -358,12 +358,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		for {
 			op, payload, err := ws.ReadFrame()
 			if err != nil {
-				log.Printf("ws read end: %v", err)
+				dbg("ws read end: %v", err)
 				s.hub.Remove(c)
 				close(c.send)
 				return
 			}
-			log.Printf("wsframe op=%d len=%d", op, len(payload))
+			dbg("wsframe op=%d len=%d", op, len(payload))
 			switch op {
 			case 8: // close
 				s.hub.Remove(c)
@@ -386,16 +386,19 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 					ack, _ := json.Marshal(map[string]any{"type": "subscribed", "keys": msg.Keys, "intervalMs": msg.IntervalMs})
 					select {
 					case c.send <- ack:
-						log.Printf("ws ack queued: %s", string(ack))
+						dbg("ws ack queued: %s", string(ack))
 					default:
-						log.Printf("ws ack DROPPED (send full)")
+						dbg("ws ack DROPPED (send full)")
 					}
 				case "unsubscribe":
-					c.subscribe(nil)
-					c.subscribe([]string{})
-					c.mu.Lock()
-					c.keys = map[string]bool{}
-					c.mu.Unlock()
+					c.unsubscribe()
+					ack, _ := json.Marshal(map[string]any{"type": "unsubscribed", "keys": msg.Keys, "intervalMs": msg.IntervalMs})
+					select {
+					case c.send <- ack:
+						dbg("ws ack queued: %s", string(ack))
+					default:
+						dbg("ws ack DROPPED (send full)")
+					}
 				case "ping":
 					ws.writeText([]byte(`{"type":"pong"}`))
 				}

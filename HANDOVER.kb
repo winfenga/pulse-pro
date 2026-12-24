@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-24 17:00 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-24 17:39 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -71,6 +71,7 @@ pulse-pro/
 ├── internal/model/        ← G.2 Sample/metricKey/能力清单 + store.go 时序环（3600 点/指标）
 ├── internal/provider/     ← E.3 抽象：provider.go 接口 + linux.go + mock.go
 ├── internal/server/       ← server.go（G.1 REST/agent）+ ws.go（RFC6455 + Hub）
+├── tools/                 ← ws_selftest.js：WS 订阅/退订/全订阅自检（零依赖）
 └── web/                   ← embed 前端：index.html / style.css / app.js / layouts/
 ```
 
@@ -117,7 +118,7 @@ go build -o pulsed.exe ./cmd/pulsed
 ```
 
 flag 全集：`-addr`（默认 0.0.0.0:8420）、`-provider auto|linux|mock`、`-token`（默认随机并打印）、
-`-interval`（默认 1000ms）、`-node`、`-data`（默认 `~/.local/share/pulse`）。
+`-interval`（默认 1000ms）、`-node`、`-data`（默认 `~/.local/share/pulse`）、`-debug`（WS 帧调试日志，默认关）。
 
 ### 4.4 验证命令（按序）
 
@@ -157,13 +158,14 @@ node /tmp/wstest.js        # WS 握手+subscribe+收帧自检（脚本见 §4.5�
 - 截图存证（2026-12-24 17:18 / 17:24）：mock 实例 KPI 全有值 + 双系列功耗/温度曲线 + 进程表；
   linux 实例功耗/温度卡「不可用」态正确、进程表为真实 WSL 进程；亮色（默认）与暗色（?theme=dark）各一张
 - 已知瞬态：linux 实例进程 CPU% 启动头几秒可 >100（snap 启动爆发 + lastProcTime/procPrev 节拍错配），数秒后收敛
+- §6 清理（2026-12-24）：调试日志改 `dbg()` + `-debug` 开关；unsubscribe 语义修复；`tools/ws_selftest.js` 在 mock 通过（单键过滤 / 静默+ack / 空 keys 全订阅）
 
 ---
 
 ## 6. 已知遗留（接手优先看）
 
-1. `internal/server/server.go` 里留有调试日志（`wsframe` / `ws send` / `ws ack`）——交付前删或降级为 debug 开关
-2. WS `unsubscribe` 语义脏（空 keys = 全订阅，与「退订」冲突）——M4 前修
+1. ~~调试日志~~ ✅ 改 `dbg()` + `-debug` 开关（默认关；2026-12-24）
+2. ~~WS `unsubscribe` 语义~~ ✅ subscribe(空)=全订阅；unsubscribe=清键+取消全订阅并回 `unsubscribed` ack（2026-12-24）；自检 `tools/ws_selftest.js`
 3. 前端 KPI「整机功耗/最高温度」在 linux provider 下走「不可用」态（WSL 无 RAPL/hwmon）——**符合规范**，不是 bug
 4. 前端曲线只有 CPU 一张 + 进程表；堆叠归因图、历史回看 UI、面板编辑器未做（M2/M4）
 5. SQLite 降采样未做（当前内存环 3600 点）；mDNS/多机未做（M5）
@@ -209,4 +211,5 @@ chromium --headless=new --no-sandbox --disable-gpu --hide-scrollbars --window-si
 
 - 仓库：`pulse-pro/.git`，分支 `main`
 - 提交序列见 `git log --oneline`；约定：每个可运行状态提交一次，message 写 SRS 章节号
-- 未跟踪噪音：`pulsed`/`pulsed.exe` 二进制、`data/`（.gitignore 已列）
+- 未跟踪噪音：`/pulsed` 二进制、`data/`、`*.log`（.gitignore 已列）
+- 2026-12-24：`.gitignore` `pulsed` → `/pulsed`——原模式连 `cmd/pulsed/` 目录一起吞，`main.go` 从未进过 git；已修复并随本轮提交入库
