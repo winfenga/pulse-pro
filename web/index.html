@@ -28,6 +28,7 @@
     <button id="btn-theme" class="btn" title="亮/暗主题切换（B.1 基线 + 亮色）">暗色</button>
     <button id="btn-editor" class="btn" title="面板编辑器（M4 / 4.10 / B.6）">编辑</button>
     <button id="btn-bigscreen" class="btn" title="大屏模式（4.7）">大屏</button>
+    <button id="btn-share" class="btn" title="签发只读分享链接（2.4 / G.1 /api/v1/auth）">分享</button>
   </div>
   <div class="topbar-right">
     <span class="live"><span class="live-dot" id="live-dot"></span><span id="live-label">LIVE</span></span>
@@ -46,6 +47,8 @@
     <a href="#sec-processes" class="nav-item"><span class="nav-ico">☰</span>进程</a>
     <a href="#sec-capabilities" class="nav-item"><span class="nav-ico">⚙</span>能力清单</a>
     <a href="#sec-agent" class="nav-item"><span class="nav-ico">⌘</span>Agent 快照</a>
+    <a href="#sec-nodes" class="nav-item"><span class="nav-ico">⌧</span>多机</a>
+    <a href="#sec-history" class="nav-item"><span class="nav-ico">⏱</span>历史</a>
     <a href="#sec-editor" class="nav-item" id="nav-editor"><span class="nav-ico">⧉</span>面板编辑</a>
   </nav>
 
@@ -157,6 +160,47 @@
       <pre id="agent-pre" class="agent-pre">（点击打开；compact=1 默认瘦身快照，L.2）</pre>
     </section>
 
+    <!-- M5 多机总览（2.6 / G.1 /api/v1/nodes；push/pull/mdns 来源如实标注） -->
+    <section id="sec-nodes" class="card">
+      <div class="card-head"><span class="card-title">多机总览</span>
+        <span class="card-sub" id="node-summary">—</span>
+        <input id="node-id" class="ed-select" placeholder="节点 ID（可留空）" style="width:150px">
+        <input id="node-url" class="ed-select" placeholder="http://ip:port" style="width:200px">
+        <button id="node-add" class="btn btn-primary" title="POST /api/v1/nodes（pull 轮询）">添加</button>
+      </div>
+      <div class="proc-wrap">
+        <table class="proc-table" id="node-table">
+          <thead><tr><th>节点</th><th>来源</th><th>平台</th><th class="num-col">CPU%</th><th class="num-col">内存%</th><th class="num-col">功耗W</th><th class="num-col">CPU温</th><th class="num-col">GPU温</th><th class="num-col">告警</th><th class="num-col">进程数</th><th>Top 进程</th><th>地址</th><th class="num-col">最近</th></tr></thead>
+          <tbody><tr><td colspan="13" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- M5 历史回看（2.5 落盘时序库；环外自动回落，回报 source/warnings） -->
+    <section id="sec-history" class="card">
+      <div class="card-head"><span class="card-title">历史回看</span>
+        <span class="card-sub">键 + 时间段 · /api/v1/history</span>
+        <select id="hist-key" class="ed-select" title="回看指标键">
+          <option value="cpu.total.util">CPU 占用 %</option>
+          <option value="memory.used.percent">内存 %</option>
+          <option value="power.cpu.package">CPU 功耗 W</option>
+          <option value="power.gpu.0.watts">GPU 功耗 W</option>
+          <option value="cooling.cpu.temp_c">CPU 温度 °C</option>
+          <option value="gpu.0.temp_c">GPU 温度 °C</option>
+        </select>
+        <select id="hist-range" class="ed-select" title="回看时间范围">
+          <option value="300000">5min</option>
+          <option value="3600000" selected>1h</option>
+          <option value="21600000">6h</option>
+          <option value="86400000">24h</option>
+          <option value="604800000">7d</option>
+        </select>
+        <button id="hist-go" class="btn btn-primary">查询</button>
+        <span class="card-sub" id="hist-status">—</span>
+      </div>
+      <canvas id="chart-history" height="260"></canvas>
+    </section>
+
     <!-- M4 面板编辑器（4.10 / 4.11 / B.5 / B.6 / G.4） -->
     <section id="sec-editor" hidden>
       <div class="ed-bar">
@@ -178,7 +222,7 @@
       </div>
     </section>
 
-    <footer class="foot">Pulse Pro SRS V1.0 · M1/M3/M4 · 深色 Token 按附录 B.1</footer>
+    <footer class="foot">Pulse Pro SRS V1.0 · M1/M3/M4/M5 · 深色 Token 按附录 B.1</footer>
   </main>
 </div>
 <script src="app.js"></script>

@@ -13,9 +13,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"pulsepro/internal/alerts"
+	"pulsepro/internal/cluster"
 	"pulsepro/internal/model"
 	"pulsepro/internal/provider"
 	"pulsepro/internal/server"
@@ -42,6 +44,10 @@ func main() {
 	historyOn := flag.Bool("history", true, "落盘时序库与自动降采样（M2 / 2.7；关闭则只用内存环）")
 	alertsFile := flag.String("alerts", "", "告警规则 JSON（数组；同 key+op+level 覆盖内置，其余追加，2.3）")
 	compactMin := flag.Int("compact-every", 5, "落盘库压实周期（分钟）")
+	peerURL := flag.String("peer", "", "汇总节点地址（M5 push：把本节点快照 POST 到 <peer>/api/v1/ingest）")
+	peerToken := flag.String("peer-token", "", "汇总节点 Token（默认同 -token）")
+	mdnsOn := flag.Bool("mdns", true, "mDNS 发现同网段 pulsed（_pulse._tcp.local，2.6；尽力而为）")
+	mdnsEvery := flag.Int("mdns-every", 30, "mDNS 重查询间隔（秒）")
 	flag.Parse()
 
 	if *nodeID == "" {
@@ -98,7 +104,8 @@ func main() {
 		}
 	}
 	engine := alerts.New(rules, *dataDir)
-	srv := server.New(prov, store, hub, *tok, *nodeID, *dataDir, tdb, engine)
+	agg := cluster.NewAggregator(*nodeID, *tok, hub)
+	srv := server.New(prov, store, hub, *tok, *nodeID, *dataDir, tdb, engine, agg)
 	server.SetDebug(*debug)
 
 	// 采集循环：Collect + Processes + ProcessSamples -> Store(发号) -> Hub 广播。
@@ -156,6 +163,46 @@ func main() {
 			}
 		}()
 	}
+	// M5：多机汇集——pull/mdns 节点轮询 + 本节点作为推送方
+	doneCh := make(chan struct{})
+	go agg.PollLoop(doneCh, 5*time.Second)
+	if *peerURL != "" {
+		pt := *peerToken
+		if pt == "" {
+			pt = *tok
+		}
+		go cluster.PushLoop(*peerURL, pt, *nodeID, time.Duration(*interval)*time.Millisecond,
+			func() ([]model.Sample, []model.ProcessInfo, []model.Sample, *int) {
+				samples, _ := prov.Collect(ctx)
+				procs, _ := prov.Processes(ctx)
+				ps, _ := prov.ProcessSamples(ctx)
+				var al *int
+				if engine != nil {
+					c := len(engine.Active())
+					al = &c
+				}
+				return samples, procs, ps, al
+			})
+	}
+	if *mdnsOn {
+		browse := cluster.NewMDNSBrowse(*nodeID, prov.Platform(), portInt(*addr))
+		go browse.Run(doneCh, time.Duration(*mdnsEvery)*time.Second)
+		go func() {
+			t := time.NewTicker(10 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-doneCh:
+					return
+				case <-t.C:
+					for _, p := range browse.Peers() {
+						agg.UpsertManual(p.NodeID, fmt.Sprintf("http://%s:%d", p.Host, p.Port), "mdns")
+					}
+				}
+			}
+		}()
+	}
+	defer close(doneCh)
 
 	httpSrv := &http.Server{Addr: *addr, Handler: srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second}
@@ -182,6 +229,12 @@ func main() {
 		fmt.Printf("  lan        : http://%s:%s/?token=%s\n", lanIP, portOf(*addr), *tok)
 	}
 	fmt.Printf("  websocket  : ws://%s:%s/ws/v1/stream?token=%s\n", hostOf(*addr), portOf(*addr), *tok)
+	if *peerURL != "" {
+		fmt.Printf("  peer push  : %s\n", *peerURL)
+	}
+	if *mdnsOn {
+		fmt.Printf("  mdns       : _pulse._tcp.local（每 %ds 重查询）\n", *mdnsEvery)
+	}
 	fmt.Println("──────────────────────────────────────────────")
 
 	if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
@@ -195,6 +248,14 @@ func portOf(addr string) string {
 		return p
 	}
 	return "8420"
+}
+
+func portInt(addr string) int {
+	v, err := strconv.Atoi(portOf(addr))
+	if err != nil {
+		return 8420
+	}
+	return v
 }
 
 func hostOf(addr string) string {

@@ -46,6 +46,13 @@
     const sep = path.includes("?") ? "&" : "?";
     return fetch(path + sep + "token=" + encodeURIComponent(token)).then((r) => r.json());
   }
+  function apiPost(path, body) {
+    const sep = path.includes("?") ? "&" : "?";
+    return fetch(path + sep + "token=" + encodeURIComponent(token), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    }).then((r) => r.json());
+  }
 
   // ── 能力清单（5 章：缺失标「不可用」） ──
   async function loadCaps() {
@@ -381,6 +388,88 @@
     return a.unit === "percent" || a.unit === "percent_capacity" ? "%" : (a.unit ? " " + a.unit : "");
   }
 
+  // ── M5 多机总览（2.6 / G.1）：5s 轮询 /api/v1/nodes，来源如实标注 ──
+  const ORIGIN_COL = { self: "var(--status-ok,#1AC26A)", push: "var(--data-1,#33BBEE)",
+    pull: "var(--data-5,#44AA99)", mdns: "var(--data-2,#0077BB)" };
+  async function loadNodes() {
+    try {
+      const res = await api("/api/v1/nodes");
+      const nodes = res.nodes || [];
+      $("#node-summary").textContent = `共 ${nodes.length} 个节点`;
+      const fmt1 = (v) => v == null ? "—" : v.toFixed(1);
+      const rows = nodes.map((n) => {
+        const ago = Math.max(0, Math.round((Date.now() - n.lastSeen) / 1000));
+        const oc = ORIGIN_COL[n.origin] || "var(--text-secondary)";
+        return `<tr><td>${n.nodeId}${n.nodeId === res.self ? " ★" : ""}</td>
+          <td><span style="color:${oc}">● ${n.origin}</span></td>
+          <td>${n.platform || "—"}</td>
+          <td class="num-col">${fmt1(n.cpuUtil)}</td>
+          <td class="num-col">${fmt1(n.memUsedPercent)}</td>
+          <td class="num-col">${fmt1(n.powerCpu)}</td>
+          <td class="num-col">${fmt1(n.cpuTemp)}</td>
+          <td class="num-col">${fmt1(n.gpuTemp)}</td>
+          <td class="num-col">${n.alerts == null ? "?" : n.alerts}</td>
+          <td class="num-col">${n.processCount}</td>
+          <td>${n.topProcess || "—"}</td>
+          <td style="color:var(--text-secondary)">${n.url || "—"}</td>
+          <td class="num-col">${ago}s 前</td></tr>`;
+      });
+      $("#node-table tbody").innerHTML = rows.length ? rows.join("")
+        : `<tr><td colspan="13" class="empty">无节点（汇总未启用时用「添加」手动接一台）</td></tr>`;
+    } catch { /* 断连保留旧表 */ }
+  }
+
+  // ── M5 历史回看（2.5）：键 + 范围 → /api/v1/history，回报 source/warnings ──
+  async function loadHistory() {
+    const key = $("#hist-key").value;
+    const ms = Number($("#hist-range").value);
+    const now = Date.now(), from = now - ms;
+    const step = ms <= 3600000 ? 5000 : ms <= 21600000 ? 60000 : 300000;
+    try {
+      const res = await api("/api/v1/history?keys=" + encodeURIComponent(key)
+        + "&from=" + from + "&to=" + now + "&step=" + step);
+      const pts = ((res.series || {})[key]) || [];
+      const srcTxt = Object.entries(res.source || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+      $("#hist-status").textContent = `source=${srcTxt || "?"} · ${pts.length} 点`
+        + (res.warnings && res.warnings.length ? " · " + res.warnings.join("；") : "");
+      drawHistory(pts);
+    } catch { $("#hist-status").textContent = "查询失败"; }
+  }
+  function drawHistory(pts) {
+    const canvas = $("#chart-history"); if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = canvas.clientWidth || 900, H = 260;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    const ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
+    const padL = 52, padB = 22, padT = 20, padR = 12;
+    ctx.font = "12px ui-monospace, Menlo, Consolas, monospace";
+    if (pts.length < 2) {
+      ctx.fillStyle = cssv("--text-disabled", "#525B6E");
+      ctx.fillText("该范围暂无数据", padL + 8, H / 2);
+      return;
+    }
+    const t0 = pts[0].ts, span = Math.max(pts[pts.length - 1].ts - t0, 1);
+    let lo = Math.min(...pts.map((p) => p.avg)), hi = Math.max(...pts.map((p) => p.avg));
+    if (hi - lo < 1e-6) hi = lo + 1;
+    const pad = (hi - lo) * 0.15; lo -= pad; hi += pad; if (lo > 0) lo = 0;
+    ctx.strokeStyle = cssv("--border-subtle", "#242C3D"); ctx.lineWidth = 1;
+    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + (H - padT - padB) * i / 4;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      ctx.fillText((hi - (hi - lo) * i / 4).toFixed(1), 4, y + 4);
+    }
+    ctx.strokeStyle = cssv("--data-1", "#33BBEE"); ctx.lineWidth = 2; ctx.beginPath();
+    pts.forEach((p, i) => {
+      const x = padL + (W - padL - padR) * (p.ts - t0) / span;
+      const y = padT + (H - padT - padB) * (hi - p.avg) / (hi - lo);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    ctx.fillText($("#hist-key").value, padL, H - 6);
+  }
+
   // ── 进程归因堆叠面积图（2.2 / §6.11：真实历史，非快照分带） ──
   const DATA_VARS = ["--data-1", "--data-2", "--data-3", "--data-4", "--data-5", "--data-6", "--data-7", "--data-8"];
   async function loadAttribution() {
@@ -508,6 +597,26 @@
   $("#btn-bigscreen").addEventListener("click", () => document.body.classList.toggle("bigscreen"));
   $("#attr-key").addEventListener("change", loadAttribution);
   $("#proc-sort").addEventListener("change", loadProcs);
+  $("#node-add").addEventListener("click", () => {
+    const url = $("#node-url").value.trim();
+    if (!url) return;
+    apiPost("/api/v1/nodes", { url, nodeId: $("#node-id").value.trim() })
+      .then(() => { $("#node-url").value = ""; loadNodes(); });
+  });
+  $("#hist-go").addEventListener("click", loadHistory);
+  $("#hist-key").addEventListener("change", loadHistory);
+  $("#hist-range").addEventListener("change", loadHistory);
+  // 只读分享链接（2.4：带过期时间；默认 1h，复制进剪贴板）
+  $("#btn-share").addEventListener("click", async () => {
+    try {
+      const r = await apiPost("/api/v1/auth", { ttlS: 3600 });
+      const link = location.origin + "/?token=" + r.token;
+      const exp = new Date(r.expiresAt).toLocaleTimeString("zh-CN", { hour12: false });
+      try { await navigator.clipboard.writeText(link); $("#btn-share").textContent = "已复制 ✓"; }
+      catch { prompt("只读分享链接（" + exp + " 过期）：", link); }
+      setTimeout(() => { $("#btn-share").textContent = "分享"; }, 2000);
+    } catch { $("#btn-share").textContent = "失败"; setTimeout(() => { $("#btn-share").textContent = "分享"; }, 2000); }
+  });
 
   // ── 主题：亮色为默认基线，暗色次优先（localStorage + 系统偏好初始化） ──
   const cssv = (n, fb) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || fb;
@@ -551,6 +660,9 @@
   setInterval(loadAlerts, 3000);
   loadAttribution();
   setInterval(loadAttribution, 3000);
+  loadNodes();
+  setInterval(loadNodes, 5000);
+  loadHistory();
 
   // editor.js（M4）共享：缓冲区 / Token 取色 / REST / 字节格式化
   window.PP = { state, cssv, api, fmtBytes, getToken: () => token };

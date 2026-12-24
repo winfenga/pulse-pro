@@ -4,6 +4,8 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,9 +18,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"pulsepro/internal/alerts"
+	"pulsepro/internal/cluster"
 	"pulsepro/internal/model"
 	"pulsepro/internal/provider"
 	"pulsepro/web"
@@ -32,14 +36,17 @@ type Server struct {
 	nodeID  string
 	caps    model.CapabilityReport
 	dataDir string
-	tdb     *model.TDB     // 落盘时序库（M2 / §6.5）；nil = 未开
-	engine  *alerts.Engine // 告警引擎（M2 / 2.3）；nil = 未开
+	tdb     *model.TDB          // 落盘时序库（M2 / §6.5）；nil = 未开
+	engine  *alerts.Engine      // 告警引擎（M2 / 2.3）；nil = 未开
+	agg     *cluster.Aggregator // 多机汇集（M5 / 2.6）；nil = 未开
+	shareMu sync.RWMutex
+	share   map[string]int64 // 只读分享 token -> 过期 ms（G.1 /api/v1/auth）
 }
 
 func New(prov provider.Provider, store *model.Store, hub *Hub, token, nodeID, dataDir string,
-	tdb *model.TDB, engine *alerts.Engine) *Server {
+	tdb *model.TDB, engine *alerts.Engine, agg *cluster.Aggregator) *Server {
 	s := &Server{prov: prov, store: store, hub: hub, token: token, nodeID: nodeID, dataDir: dataDir,
-		tdb: tdb, engine: engine}
+		tdb: tdb, engine: engine, agg: agg, share: map[string]int64{}}
 	s.caps = model.CapabilityReport{
 		Platform:      prov.Platform(),
 		NodeID:        nodeID,
@@ -62,7 +69,16 @@ func (s *Server) authed(r *http.Request) bool {
 	if t == "" {
 		t = r.Header.Get("X-Pulse-Token")
 	}
-	return t == s.token
+	if t == s.token {
+		return true
+	}
+	if t == "" {
+		return false
+	}
+	s.shareMu.RLock()
+	exp, ok := s.share[t]
+	s.shareMu.RUnlock()
+	return ok && exp > time.Now().UnixMilli()
 }
 
 func (s *Server) require(next http.HandlerFunc) http.HandlerFunc {
@@ -94,6 +110,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/process-history", s.require(s.handleProcessHistory))
 	mux.HandleFunc("/api/v1/alerts", s.require(s.handleAlerts))
 	mux.HandleFunc("/api/v1/history-db", s.require(s.handleHistoryDB))
+	mux.HandleFunc("/api/v1/ingest", s.require(s.handleIngest))
+	mux.HandleFunc("/api/v1/nodes", s.require(s.handleNodes))
+	mux.HandleFunc("/api/v1/auth", s.handleAuth) // 签发只读分享链接（自身免鉴权）
 	mux.HandleFunc("/api/v1/layouts", s.require(s.handleLayouts))
 	mux.HandleFunc("/api/v1/export", s.require(s.handleExport))
 	mux.HandleFunc("/api/v1/agent/snapshot", s.require(s.handleAgentSnapshot))
@@ -259,6 +278,88 @@ func (s *Server) handleHistoryDB(w http.ResponseWriter, r *http.Request) {
 	pts, src, warn := s.tdb.Query(key, from, to, step)
 	writeJSON(w, 200, map[string]any{"status": "success", "key": key, "source": src,
 		"from": from, "to": to, "step": step, "points": pts, "warnings": warn, "stats": s.tdb.Stats()})
+}
+
+// handleIngest：对端节点推送每拍快照（M5 push 模式，2.6）。
+func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
+	if s.agg == nil {
+		writeJSON(w, 200, map[string]any{"status": "success", "aggregator": false})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, 405, map[string]any{"status": "error", "error": "method"})
+		return
+	}
+	var body struct {
+		NodeID    string              `json:"nodeId"`
+		Platform  string              `json:"platform"`
+		Kernel    string              `json:"kernelOrBuild"`
+		Samples   []model.Sample      `json:"samples"`
+		Processes []model.ProcessInfo `json:"processes"`
+		Alerts    *int                `json:"alerts"`
+	}
+	b, _ := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	if json.Unmarshal(b, &body) != nil || body.NodeID == "" {
+		writeJSON(w, 400, map[string]any{"status": "error", "error": "bad ingest body"})
+		return
+	}
+	s.agg.Ingest(body.NodeID, body.Platform, body.Kernel, body.Samples, body.Processes, body.Alerts)
+	writeJSON(w, 200, map[string]any{"status": "success", "node": body.NodeID, "samples": len(body.Samples)})
+}
+
+// handleNodes：多机节点列表 / 手动添加 / 删除（G.1 /api/v1/nodes；2.6）。
+func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
+	if s.agg == nil {
+		writeJSON(w, 200, map[string]any{"status": "success", "enabled": false, "nodes": []any{}})
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, 200, map[string]any{"status": "success", "enabled": true,
+			"self": s.nodeID, "nodes": s.agg.Snapshot()})
+	case http.MethodPost:
+		var body struct {
+			URL    string `json:"url"`
+			NodeID string `json:"nodeId"`
+		}
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		json.Unmarshal(b, &body)
+		if body.URL == "" {
+			writeJSON(w, 400, map[string]any{"status": "error", "error": "url required"})
+			return
+		}
+		n := s.agg.UpsertManual(body.NodeID, body.URL, "pull")
+		writeJSON(w, 200, map[string]any{"status": "success", "node": n.NodeID, "url": n.URL})
+	case http.MethodDelete:
+		key := r.URL.Query().Get("node") + "@" + r.URL.Query().Get("url")
+		writeJSON(w, 200, map[string]any{"status": "success", "removed": s.agg.Remove(key)})
+	default:
+		writeJSON(w, 405, map[string]any{"status": "error", "error": "method"})
+	}
+}
+
+// handleAuth：签发带过期时间的只读分享 token（2.4「只读分享链接带过期时间」）。
+func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
+	ttl := 3600
+	if r.Method == http.MethodPost {
+		var body struct {
+			TTLs int `json:"ttlS"`
+		}
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+		json.Unmarshal(b, &body)
+		if body.TTLs > 0 {
+			ttl = body.TTLs
+		}
+	}
+	b := make([]byte, 8)
+	rand.Read(b)
+	tok := hex.EncodeToString(b)
+	exp := time.Now().UnixMilli() + int64(ttl)*1000
+	s.shareMu.Lock()
+	s.share[tok] = exp
+	s.shareMu.Unlock()
+	writeJSON(w, 200, map[string]any{"status": "success", "token": tok, "role": "read",
+		"expiresAt": exp, "ttlS": ttl})
 }
 
 // handleLayouts：GET 列表（内嵌默认 + 数据目录）、POST 保存、DELETE 删除（G.1）。

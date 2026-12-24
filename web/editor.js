@@ -160,18 +160,75 @@
     }
   }
 
+  // 归因历史缓存（3s）：编辑器 stacked 组件接 /api/v1/process-history 真实历史
+  const stackCache = { key: "", ts: 0, series: [] };
+  function fetchStack(key, ms) {
+    if (stackCache.key === key && Date.now() - stackCache.ts < 3000) return stackCache.series;
+    const now = Date.now();
+    PP.api("/api/v1/process-history?key=" + encodeURIComponent(key) + "&from=" + (now - ms)
+      + "&to=" + now + "&step=2000&limit=5")
+      .then((r) => { stackCache.key = key; stackCache.ts = Date.now(); stackCache.series = r.series || []; })
+      .catch(() => {});
+    return stackCache.series;
+  }
+
   function drawStacked(cv, c, ms) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = cv.clientWidth || 300, H = cv.clientHeight || 120;
     cv.width = W * dpr; cv.height = H * dpr;
     const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
-    // 进程归因堆叠：每进程历史序列 M2 才落库，此处以当前进程快照分带（标注，不冒充历史）
-    const bands = c.metric.processAttribution
-      ? ed.procs.slice(0, 5).map((p) => ({ label: p.name, v: p.cpuPercent }))
-      : (c.metric.stackKeys || [c.metric.key]).map((k) => ({ label: k, v: last(k) || 0 }));
+    const cols = ["--data-1", "--data-2", "--data-3", "--data-5", "--data-error"];
+    // 归因堆叠：processAttribution 走 /api/v1/process-history 真实历史（§6.11 编辑器侧）
+    if (c.metric.processAttribution) {
+      const key = /^(process\.|power\.process\.|gpu\.0\.vram\.process)/.test(c.metric.key)
+        ? c.metric.key : "process.cpu.util";
+      const series = fetchStack(key, ms);
+      if (!series.length) {
+        ctx.fillStyle = cssv("--text-disabled", "#525B6E");
+        ctx.font = "10px ui-monospace, monospace";
+        ctx.fillText("归因历史加载中…（/api/v1/process-history）", 34, H / 2);
+        return;
+      }
+      // 真实历史堆叠：按时间桶跨系列累加（与总览页同口径）
+      const buckets = new Map();
+      for (let i = 0; i < series.length; i++) {
+        for (const p of series[i].points) {
+          let b = buckets.get(p.ts);
+          if (!b) { b = new Array(series.length).fill(0); buckets.set(p.ts, b); }
+          b[i] = p.avg;
+        }
+      }
+      const tsArr = Array.from(buckets.keys()).sort((a, b) => a - b);
+      let max = 0;
+      for (const t of tsArr) { let s = 0; for (const v of buckets.get(t)) s += v; if (s > max) max = s; }
+      if (max <= 0) max = 1;
+      const t0 = tsArr[0], span = Math.max(tsArr[tsArr.length - 1] - t0, 1);
+      const X = (t) => 30 + (W - 34) * (t - t0) / span;
+      const Y = (v) => 6 + (H - 22) * (1 - v / max);
+      for (let i = 0; i < series.length; i++) {
+        const top = [], bot = [];
+        for (const t of tsArr) {
+          let base = 0;
+          for (let k = 0; k < i; k++) base += buckets.get(t)[k];
+          bot.push([X(t), Y(base)]);
+          top.push([X(t), Y(base + buckets.get(t)[i])]);
+        }
+        ctx.fillStyle = cssv(cols[i % cols.length], "#33BBEE");
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath();
+        top.forEach((p, k) => (k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+        for (let k = bot.length - 1; k >= 0; k--) ctx.lineTo(bot[k][0], bot[k][1]);
+        ctx.closePath(); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+      ctx.font = "9px ui-monospace, monospace";
+      ctx.fillText(series.map((s) => s.name || s.pid).join(" · ") + " · 真实历史", 30, H - 2);
+      return;
+    }
+    const bands = (c.metric.stackKeys || [c.metric.key]).map((k) => ({ label: k, v: last(k) || 0 }));
     const total = bands.reduce((a, b) => a + b.v, 0) || 1;
     let y = H - 6;
-    const cols = ["--data-1", "--data-2", "--data-3", "--data-5", "--data-error"];
     bands.forEach((b, i) => {
       const h = Math.max(2, (b.v / total) * (H - 20));
       ctx.fillStyle = cssv(cols[i % cols.length], "#33BBEE");
@@ -182,7 +239,7 @@
       y -= h;
     });
     ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
-    ctx.fillText(c.metric.processAttribution ? "进程快照分带（历史堆叠 M2）· estimate=true" : (c.metric.unit || ""), 30, H - 2);
+    ctx.fillText(c.metric.unit || "", 30, H - 2);
   }
 
   function drawHeatmap(cv, c, ms) {

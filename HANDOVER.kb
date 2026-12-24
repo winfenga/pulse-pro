@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-24 18:15 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-24 18:40 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -25,6 +25,10 @@
 | **M2 历史落盘** | ✅ `internal/model/tdb.go`：NDJSON 小时分片 + 10 分钟后压成 5 分钟聚合桶 + 保留期（raw 7 天 / agg 30 天）；`GET /api/v1/history-db`；`/api/v1/history` 环外区间自动回落并报 `source`/`warnings` → §6.5 关闭 |
 | **M2 告警** | ✅ `internal/alerts`：阈值 + 基线（均值+kσ）规则、`sustainedS` 持续、info/warn/critical、静音持久化、事件环与落盘、人话解释；`GET /api/v1/alerts`、WS `alert` 帧、agent 快照 `alerts`/`history` 段、前端告警条实时化（三级色 + 图标 + 文字 + 静音按钮） |
 | **§6.8 进程 CPU% 瞬态** | ✅ 关闭：改用「该进程两次采样的真实墙钟间隔」，不再借用被 `Collect` 改写的 `lastProcTime`；并夹到 `ncpu×100`。linux 实例实测 Top 进程 CPU% 0.0–0.1（无 >100 尖峰） |
+| **M5 多机汇集** | ✅ `internal/cluster`：push（`-peer` → `POST /api/v1/ingest`，分钟桶降采样）+ pull（`POST /api/v1/nodes` 手动添加、5s 轮询）+ stdlib mDNS（`_pulse._tcp.local` 互见）；origin 如实 self/push/pull/mdns；前端「多机总览」卡（来源徽章 + CPU/内存/功耗/温度/告警数/进程数/Top 进程/地址/最近）+ 手动添加表单 |
+| **M5 只读分享** | ✅ `POST /api/v1/auth` 签发带过期 token（默认 1h）；只读 token 取数 200、错 token 401；前端顶栏「分享」按钮签发并复制 1h 链接 |
+| **M5 历史回看 UI** | ✅ 总览页「历史回看」卡：键 + 时间段 → `/api/v1/history` 画线，逐键回报 `source`（ring/agg）与 warnings |
+| **§6.11 编辑器 stacked** | ✅ 关闭：editor.js `drawStacked` 的 processAttribution 分支改走 `/api/v1/process-history` 真实历史（3s 缓存），图例带「真实历史」 |
 
 ---
 
@@ -84,9 +88,10 @@ pulse-pro/
 ├── internal/model/        ← G.2 Sample/metricKey/能力清单 + store.go 时序环（3600 点/指标；M2 起带 attribution 的样本另按 `metricKey|pid` 分归因环）+ tdb.go（**落盘时序库**：NDJSON 小时片 + 5min 聚合压实 + 保留期）
 ├── internal/provider/     ← E.3 抽象：provider.go 接口（M2 起含 `ProcessSamples`）+ linux.go（/proc /sys hwmon powercap PSI + libdrm/nvidia-smi GPU + NVMe + 电池多键）+ mock.go
 ├── internal/alerts/       ← **M2 告警引擎**：规则（阈值 / 基线 kσ）、持续判定、分级、静音、事件环与落盘、人话解释模板
+├── internal/cluster/     ← **M5 多机**：cluster.go（Aggregator：ingest 降采样 / pull 轮询 / push / Snapshot）+ mdns.go（stdlib mDNS 浏览与通告）
 ├── internal/server/       ← server.go（G.1 REST/agent + M2 `process-history` / `alerts` / `history-db`）+ ws.go（RFC6455 + Hub）
 ├── tools/                 ← ws_selftest.js（WS 订阅自检，入参 `[port] [token]`）· ws_alert_check.js（WS `alert` 帧自检）· shoot.sh（headless 截图存证，含编辑器与 M2 机位）· reverify.sh（接手一键复验）· m2-smoke.sh / m2-smoke-linux.sh / m2-proc.py（M2 冒烟）· m2-db-check.sh / m2-db-debug.sh / m2-final-check.sh（落盘库与压实验证）· m2-alert-rules.json + m2-alerts-shot.sh + restart-m2.sh（告警演示实例 :8422 与存证）· m4-body.json（布局夹具）
-└── web/                   ← embed 前端：index.html / style.css / app.js / editor.js（M4 编辑器）/ layouts/（默认 + game/server/bigscreen 种子）
+└── web/                   ← embed 前端：index.html / style.css / app.js / editor.js（M4 编辑器 + M5 归因 stacked）/ layouts/（默认 + game/server/bigscreen 种子）
 ```
 
 ---
@@ -134,6 +139,7 @@ go build -o pulsed.exe ./cmd/pulsed
 flag 全集：`-addr`（默认 0.0.0.0:8420）、`-provider auto|linux|mock`、`-token`（默认随机并打印）、
 `-interval`（默认 1000ms）、`-node`、`-data`（默认 `~/.local/share/pulse`）、`-debug`（WS 帧调试日志，默认关）、
 **M2**：`-history`（默认 true，关则只用内存环）、`-alerts <json>`（规则文件，同 key+op+level 覆盖内置、其余追加）、`-compact-every`（分钟，默认 5）。
+**M5**：`-peer <url>`（汇总节点地址，push 快照）、`-peer-token`（默认同 `-token`）、`-mdns`（默认 true）、`-mdns-every`（秒，默认 30）。
 
 ### 4.4 验证命令（按序）
 
@@ -158,6 +164,11 @@ NOW=$(python3 -c 'import time;print(int(time.time()*1000))')                    
 curl -s "http://127.0.0.1:8420/api/v1/history-db?token=demo1234&key=cpu.total.util&from=$((NOW-7200000))&to=$NOW&step=60000"
 node tools/ws_alert_check.js 8422 demo1234 45000                                    # WS alert 帧自检
 bash tools/m2-final-check.sh                                                        # 压实 + alert 帧 + agg 查询一条龙
+# M5 新端点（hub :8423 / leaf :8424，见 §4.5 m5-final）
+curl -s 'http://127.0.0.1:8423/api/v1/nodes?token=hubtok' | python3 tools/m5-nodes.py nodes
+curl -s -X POST 'http://127.0.0.1:8423/api/v1/auth?token=hubtok' -d '{"ttlS":3600}'   # 只读分享 token
+curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-Type: application/json' \
+  -d '{"nodeId":"x","platform":"linux","samples":[{"ts":1,"metricKey":"cpu.total.util","value":1,"unit":"%","quality":"available","source":"proc"}]}'
 ```
 
 浏览器：`http://localhost:8420/?token=demo1234`（Windows 侧直接开，localhostForwarding）。
@@ -169,6 +180,7 @@ bash tools/m2-final-check.sh                                                    
 - `tools/reverify.sh`：接手一键复验（gofmt / `go vet` / build / 8 个 REST 端点 / 布局 POST→GET→DELETE 往返 / :8421 能力清单 / `ws_selftest.js`），末行打印 `REVERIFY_DONE`。用法 `wsl -d Ubuntu -- bash <工程路径>/tools/reverify.sh`。注意布局回读的参数是 `name=rv-test.json`（文件名）；`data:` 前缀只用于页面 `?layout=data:<name>.json`。
 - `tools/ws_alert_check.js`：收 WS 帧验证 `hello` / `samples` / **`alert`**（G.1），末行 `WS_ALERT_OK` / `WS_ALERT_FAIL`。入参 `[port] [token] [waitMs]`。
 - `tools/m2-*.sh` + `tools/m2-proc.py`：M2 冒烟与验证（见 §3 tools 行）。`restart-m2.sh` 会重建二进制并起三实例（:8420 mock / :8421 linux / :8422 mock+告警规则）。
+- `tools/m5-final.sh`：M5 收尾一键——gofmt/vet/build + 起五实例（:8420-:8424，leaf `-peer :8423`）+ 新端点复验（process-history/history/nodes/auth/ingest）+ 截图 `docs/shot-verify-m5-{hub-light,hub-dark,share-light,editor-stacked}.png`。`tools/m5-smoke.sh` / `m5-mdns-debug.sh` / `m5-nodes.py` / `mdns_probe.go` 为 M5 冒烟与 mDNS 调试件。
 
 ---
 
@@ -199,7 +211,14 @@ bash tools/m2-final-check.sh                                                    
   - 落盘库：`raw-*.jsonl` 逐拍追加；`history-db` 查询 `source=raw`（60s 桶带 n）；`-compact-every 1` 下 10 分钟后生成 `agg-*.jsonl`（raw 1.7MB → 84KB），查询 `source=agg`；`/api/v1/history` 环外区间回落并报 `source`/`warnings`
   - 告警：`:8422` 用 `tools/m2-alert-rules.json` 同时触发三级（critical `gpu.0.util` / warn `cpu.total.util` / info `memory.used.percent`），前端显示「活动 3 条（严重 1 / 警告 1 / 提示 1）」+ ▲/⚠/ℹ + 人话解释 + 静音按钮；`ws_alert_check.js` → `WS_ALERT_OK`（45s 内 3 个 alert 帧，含 `cleared`）
   - 截图存证：`docs/shot-verify-m2-mock-light.png`（堆叠归因 + 多维进程表）、`shot-verify-m2-alerts-light.png`（三级告警条）、`shot-verify-m2-linux-light.png`；旧四张与编辑器机位已加 `--virtual-time-budget` 重拍（坑 12）
-  - 修过的 M2 bug（防复发）：① 堆叠图画成斜带 = 每条系列各自累积（应按时间桶跨系列累加底边）；② `TDB.Compact` 拿 `int64` 当 `time.Time` 比较；③ `Compact` 删当前写入片后句柄悬空 → 关句柄 + 清 `cur`；④ agg 重复压实产生同 ts 重复点 → 查询按 ts 去重；⑤ `renderMsg` 在 `cleared` 时沿用「超过阈值」措辞 → 加「已恢复 ·」前缀；⑥ `hub.Broadcast(evs)` 直接 marshal 数组丢了 `type` → 包 `{type:"alert",ts,alerts}`
+   - 修过的 M2 bug（防复发）：① 堆叠图画成斜带 = 每条系列各自累积（应按时间桶跨系列累加底边）；② `TDB.Compact` 拿 `int64` 当 `time.Time` 比较；③ `Compact` 删当前写入片后句柄悬空 → 关句柄 + 清 `cur`；④ agg 重复压实产生同 ts 重复点 → 查询按 ts 去重；⑤ `renderMsg` 在 `cleared` 时沿用「超过阈值」措辞 → 加「已恢复 ·」前缀；⑥ `hub.Broadcast(evs)` 直接 marshal 数组丢了 `type` → 包 `{type:"alert",ts,alerts}`
+- **M5 验收（2026-12-24 18:35–18:40，lead）**：
+  - hub :8423（pulse-hub）+ leaf :8424（pulse-leaf，`-peer :8423`）：hub 节点表 4 条 = self + push（leaf，真实指标：内存%/进程数/Top 进程）+ mdns 互见（hq@:8421、pulse-leaf@:8424）；leaf 侧亦见 hub
+  - mDNS 修过三点（mdns.go）：SO_REUSEADDR 必须在 **bind 前**设；`IP_ADD_MEMBERSHIP` 的 `imr_multiaddr` 必须是 224.0.0.251（填本机 IP 会 EINVAL）；通告头 12 字节；并 join 所有 up 接口
+  - 只读分享：share token 取数 200 / 错 token 401；前端分享按钮签发 1h 链接（复制进剪贴板，降级 prompt）
+  - 前端三件：多机总览卡、历史回看卡（source=ring/agg + warnings）、编辑器 stacked 接 process-history 真实历史
+  - 截图存证：`docs/shot-verify-m5-hub-{light,dark}.png`（多机表 + 历史回看）、`shot-verify-m5-share-light.png`、`shot-verify-m5-editor-stacked.png`
+  - 修过的 M5 bug（防复发）：① `PollOnce` 在对端 401 时 `metrics.Samples[0]` 越界 panic 打挂整进程 → 空保护 + 三样全空跳过 Ingest（不凭空多出 push 条目）；② 历史 `source` 是「键→来源」map，前端打成 `[object Object]` → 逐键 join；③ editor.js `cols` 声明在归因分支之后（TDZ ReferenceError）→ 上移；④ mDNS 三坑见上
 
 ---
 
@@ -208,16 +227,17 @@ bash tools/m2-final-check.sh                                                    
 1. ~~调试日志~~ ✅ 改 `dbg()` + `-debug` 开关（默认关；2026-12-24）
 2. ~~WS `unsubscribe` 语义~~ ✅ subscribe(空)=全订阅；unsubscribe=清键+取消全订阅并回 `unsubscribed` ack（2026-12-24）；自检 `tools/ws_selftest.js`
 3. 前端 KPI「整机功耗/最高温度」在 linux provider 下走「不可用」态（WSL 无 RAPL/hwmon）——**符合规范**，不是 bug
-4. ~~前端曲线只有 CPU 一张 + 进程表；堆叠归因图、面板编辑器未做~~ ✅ M4 面板编辑器 + M2 归因堆叠图已做；**历史回看 UI 仍缺**（曲线只有实时窗口，没有「选时间段 + 从落盘库取」的界面，`/api/v1/history-db` 已就绪）
-5. ~~SQLite 降采样未做~~ ✅ `internal/model/tdb.go`（NDJSON + 5min 聚合压实）已替代 SQLite（go.mod 保持零外部依赖）；**mDNS/多机未做**（M5）
+4. ~~前端曲线只有 CPU 一张 + 进程表；堆叠归因图、面板编辑器未做~~ ✅ M4 面板编辑器 + M2 归因堆叠图已做；~~历史回看 UI 仍缺~~ ✅ M5 已做（总览页「历史回看」卡，环外回落落盘库并报 source/warnings）
+5. ~~SQLite 降采样未做~~ ✅ `internal/model/tdb.go`（NDJSON + 5min 聚合压实）已替代 SQLite（go.mod 保持零外部依赖）；~~mDNS/多机未做~~ ✅ M5 已做（`internal/cluster`）
 6. Windows provider（PDH/ETW/WMI/D3DKMT/LHM）未做（M7）；pulse-run/pulse-tee 未做（M11）
 7. ~~浏览器截图验收~~ ✅ 已完成（§5，存证 docs/）
 8. ~~linux 进程 CPU% 启动瞬态 >100~~ ✅ M2 已修（改用每进程真实间隔 + 夹到 ncpu×100）
 9. KPI 6 卡 vs SRS 4.10 的 4 卡：用户口径覆盖，差异已记录在 §1；M4 面板编辑器需支持 6 卡布局
 10. headless 截图时 `$D` 变量展开不可靠（pwsh here-string 通道）→ 截图命令一律写绝对路径
-11. ~~stacked_area 的每进程历史堆叠待 M2 落库~~ ✅ 已按 `metricKey|pid` 分环 + `/api/v1/process-history` 真实历史；**编辑器里的 stacked 组件仍是快照分带**（editor.js 未接 process-history，接一下即可）
+11. ~~stacked_area 的每进程历史堆叠待 M2 落库~~ ✅ 已按 `metricKey|pid` 分环 + `/api/v1/process-history` 真实历史；~~编辑器里的 stacked 组件仍是快照分带~~ ✅ M5 已接 process-history
 12. 编辑器拖拽/改尺寸为 pointer events，headless 验不了 → 需浏览器手动验收一次；flair 特效层（F 附录）字段已预留、动效未做
 13. **M2 新增遗留**：① WSL2 内无 libdrm/nvidia-smi → GPU 全 `unsupported`，需在原生 Linux 或 Windows（M7）验；② 电池 `power.watts` / `health.percent` / `time_to_empty.s` 是推导值（已标 `estimate=true` 或 partial）；③ 落盘库无索引，`Query` 线性扫文件（当前量级 OK，7 天全量回看需加天级索引）；④ 告警基线规则需 ≥`minSamples` 样本，启动前 30s 内不触发（如实跳过，不猜阈值）；⑤ `process.io.*` 用 `/proc/pid/io` 的 rchar/wchar（含页缓存读），非块层真实 IO
+14. **M5 遗留**：① `PollOnce` 用汇总节点自己的 token 拉对端——mdns/pull 节点 token 不同时 401 → 该节点指标为 null（如实；现三样全空跳过 Ingest，不造假 push 条目）；② mDNS 只做 browse + 通告（stdlib 实现），无权威应答/查询记录；③ 落盘库无索引同 #13③；④ 多机历史只有汇总节点侧的分钟桶（`Aggregator.Agg`，保留 3h），未与落盘库打通
 
 ---
 
@@ -239,8 +259,14 @@ wsl -d Ubuntu -- bash "$P/tools/reverify.sh"       # gofmt/vet/build + REST + �
 wsl -d Ubuntu -- bash "$P/tools/m2-final-check.sh" # 压实 + WS alert 帧 + agg 查询
 wsl -d Ubuntu -- bash "$P/tools/shoot.sh"          # 全部截图存证（含 M2 机位）
 ```
+**M5 之后（一条命令五实例 + 复验 + 存证）：**
+```bash
+P=/mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro
+wsl -d Ubuntu -- bash "$P/tools/m5-final.sh"       # gofmt/vet/build + :8420-:8424 五实例 + 新端点复验 + m5 截图
+```
 浏览器：`http://localhost:8420/?token=demo1234`（归因堆叠 + 多维进程表）、`http://localhost:8422/?token=demo1234`（三级告警条演示）。
-下一大件是 M5（多机汇集 + mDNS + 只读分享）与 M7（Windows provider），见 §8。
+浏览器：`http://localhost:8423/?token=hubtok`（汇总节点：多机总览 + 分享链接）。
+下一大件是 M7（Windows provider）与 M6（eBPF/录制），见 §8。
 
 ---
 
@@ -249,10 +275,10 @@ wsl -d Ubuntu -- bash "$P/tools/shoot.sh"          # 全部截图存证（含 M2
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M1 | 采集引擎（CPU/内存/磁盘/网络/温度/风扇/功耗）+ 进程树 | ✅ 核心（GUI 托盘未做） |
-| M2 | GPU/NVMe/电池 + 每进程归因堆叠 + 历史存储 + 告警 | ✅（GPU 在 WSL2 内如实 unsupported，待原生 Linux/Windows 复验；历史回看 UI 未做） |
+| M2 | GPU/NVMe/电池 + 每进程归因堆叠 + 历史存储 + 告警 | ✅（GPU 在 WSL2 内如实 unsupported，待原生 Linux/Windows 复验；历史回看 UI 见 M5） |
 | M3 | Web 服务 + WS 推送 + 基础面板 + 鉴权 | ✅ |
 | M4 | 拖拽面板编辑器 + 组件库 + 多布局 + 主题 + 视觉全量 | ✅（editor.js 九类库 + 4 套布局 + 亮/暗；flair 特效层见 §6.12） |
-| M5 | 多机汇集 + mDNS + 只读分享 + 大屏 | ⬜（大屏模式开关已有） |
+| M5 | 多机汇集 + mDNS + 只读分享 + 大屏 | ✅（push/pull/mDNS 三源 + 只读分享 + 历史回看 UI + 大屏模式开关已有） |
 | M6 | eBPF 下钻 + 会话录制回放 + 打包发布 | ⬜ |
 | M7/M8 | WindowsProvider + 安装包/服务/托盘 | ⬜ |
 | M9/M10 | 14 类组件 + embed 探测降级 + 本地壳多视图 | ⬜ |

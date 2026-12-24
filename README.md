@@ -1,6 +1,6 @@
 # Pulse Pro（硬件透视仪）
 
-按《PulsePro_软件需求规格说明书.docx》V1.0 实施的工程。当前覆盖 **M1（采集引擎）+ M3（Web/WS/鉴权）+ M4（面板编辑器）+ M2（归因堆叠 / 落盘时序库 / 告警 / GPU·NVMe·电池）** 与 **M13 快照骨架**。
+按《PulsePro_软件需求规格说明书.docx》V1.0 实施的工程。当前覆盖 **M1（采集引擎）+ M3（Web/WS/鉴权）+ M4（面板编辑器）+ M2（归因堆叠 / 落盘时序库 / 告警 / GPU·NVMe·电池）+ M5（多机汇集 / mDNS / 只读分享 / 历史回看）** 与 **M13 快照骨架**。
 接手先读 **HANDOVER.kb**（状态、坑、复跑命令、遗留）。
 
 ## 目录
@@ -11,10 +11,11 @@ internal/model/        统一指标模型（G.2 Sample / metricKey / 能力清�
 internal/model/tdb.go  落盘时序库（NDJSON 小时片 + 5 分钟聚合压实 + 保留期）
 internal/provider/     采集层抽象（E.3）：linux（/proc、/sys、hwmon、powercap、PSI、libdrm/nvidia-smi GPU、NVMe、电池）+ mock（合成）
 internal/alerts/       告警引擎（2.3）：阈值/基线规则、持续判定、分级、静音、人话解释
+internal/cluster/      多机汇集（2.6 / M5）：push/pull/mDNS 三源、分钟桶降采样、节点总览快照
 internal/server/       HTTP + WebSocket 服务（G.1 端点与帧）、最小 RFC6455 实现
-web/                   内嵌前端：亮/暗 Token（B.1）、KPI 卡、实时曲线、归因堆叠图、告警条、进程表、能力清单、Agent 快照、面板编辑器
+web/                   内嵌前端：亮/暗 Token（B.1）、KPI 卡、实时曲线、归因堆叠图、告警条、进程表、能力清单、Agent 快照、面板编辑器、多机总览、历史回看
 web/layouts/           默认布局 JSON（G.4 锁定字段）
-tools/                 自检与存证脚本（WS 自检、截图、复验、M2 冒烟）
+tools/                 自检与存证脚本（WS 自检、截图、复验、M2/M5 冒烟）
 ```
 
 ## 构建与运行（WSL2 / Linux）
@@ -27,6 +28,10 @@ go build -o pulsed ./cmd/pulsed
 ./pulsed -addr 127.0.0.1:8420 -interval 1000 -token mytoken
 ./pulsed -alerts rules.json   # 自定义告警规则（2.3）
 ./pulsed -history=false       # 关掉落盘时序库（只用内存环）
+# 多机（2.6 / M5）：leaf 推送快照到 hub；hub 侧也可 mDNS 自动互见
+./pulsed -addr 127.0.0.1:8423 -provider mock -token hubtok -node pulse-hub
+./pulsed -addr 127.0.0.1:8424 -provider linux -token leaf1 -node pulse-leaf \
+  -peer http://127.0.0.1:8423 -peer-token hubtok
 ```
 
 启动横幅打印带 Token 的 URL；浏览器打开 `http://localhost:8420/?token=...`。
@@ -40,6 +45,7 @@ WSL2 内运行时 Windows 浏览器可直接访问 localhost（localhostForwardi
 | E.3 Provider 接口（capabilities/start/collect/processes） | ✅ linux + mock；windows/replay 待 M2+ |
 | G.1 REST（capabilities/metrics/history/processes/layouts/export/agent） | ✅ |
 | G.1 REST（M2 追加：process-history / alerts / history-db） | ✅ |
+| G.1 REST（M5 追加：ingest / nodes / auth 只读分享） | ✅ |
 | G.1 WS 帧（hello/subscribe/samples/ping-pong；重连计数） | ✅ |
 | G.1 WS `alert` 帧 | ✅（`tools/ws_alert_check.js` 自检） |
 | 2.4 Token 鉴权、三级权限 | ✅ Token；三级权限 M4 |
@@ -52,7 +58,7 @@ WSL2 内运行时 Windows 浏览器可直接访问 localhost（localhostForwardi
 | 2.2 每进程归因堆叠（真实历史） | ✅ `/api/v1/process-history` + 前端堆叠面积图 |
 | 2.3 告警（分级/持续/静音/基线/人话解释） | ✅ |
 | 2.7 本地时序存储 + 自动降采样（7/30 天） | ✅ `internal/model/tdb.go`（零依赖 NDJSON，替代 SQLite） |
-| eBPF、历史回看 UI、mDNS 多机 | M5+ |
+| 2.5/2.6 历史回看 UI、mDNS 多机、只读分享 | ✅（M5）；eBPF 待 M6 |
 | F/J 特效层、H/I 多网页工作区、K pulse-run | M4+ |
 
 ## 里程碑位置
@@ -61,4 +67,5 @@ WSL2 内运行时 Windows 浏览器可直接访问 localhost（localhostForwardi
 - **M3**：Web 服务 + WS + 基础面板 + 鉴权 ✅
 - **M4**：拖拽面板编辑器 + 组件库九类 + 多布局 + 亮/暗主题 ✅
 - **M2**：归因堆叠 + 落盘时序库 + 告警 + GPU/NVMe/电池 ✅
-- 下一步：M5（多机汇集 + mDNS + 只读分享）→ M7（Windows provider）
+- **M5**：多机汇集（push/pull/mDNS）+ 只读分享 + 历史回看 UI ✅
+- 下一步：M7（Windows provider）→ M6（eBPF / 录制回放）

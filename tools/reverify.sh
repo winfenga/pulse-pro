@@ -28,6 +28,19 @@ for u in \
   echo "$code  /$u  bytes=$(wc -c </tmp/rv.out)"
 done
 
+echo "== M2/M5 端点 =="
+for u in \
+  "api/v1/process-history?token=demo1234&key=process.cpu.util&limit=3" \
+  "api/v1/history?token=demo1234&keys=cpu.total.util&step=5000" \
+  "api/v1/nodes?token=demo1234" \
+  "api/v1/auth?token=demo1234" ; do
+  code=$(curl -s -o /tmp/rv4.out -w '%{http_code}' -m 5 "http://127.0.0.1:8420/$u")
+  echo "$code  /$u  bytes=$(wc -c </tmp/rv4.out)"
+done
+curl -s -o /dev/null -w 'ingest POST %{http_code}\n' -X POST "http://127.0.0.1:8420/api/v1/ingest?token=demo1234" \
+  -H 'Content-Type: application/json' \
+  -d '{"nodeId":"rv-node","platform":"linux","samples":[{"ts":1,"metricKey":"cpu.total.util","value":1.0,"unit":"%","quality":"available","source":"proc"}]}' -m 5
+
 echo "== layouts POST/DELETE roundtrip =="
 curl -s -o /dev/null -w 'POST %{http_code}\n' -X POST "http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=rv-test" -d @"$D/tools/m4-body.json" -m 5
 # 回读用文件名（data: 前缀只用于页面 ?layout=data:<name>.json）
