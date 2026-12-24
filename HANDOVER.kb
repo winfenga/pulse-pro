@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-24 17:41 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-24 17:50 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -18,6 +18,7 @@
 | 前端骨架（B.1 Token、KPI、曲线、进程表、能力清单、大屏模式） | ✅ 代码在 `web/`；截图存证 `docs/shot-overview-{mock,linux}.png` + 复验 `docs/shot-verify-{mock,linux}-{light,dark}.png`（17:41） |
 | 主题 | ✅ 亮/暗切换（顶栏按钮 + `?theme=` + localStorage）；**亮色为默认基线，暗色次优先**（用户口径 2026-12-24）；截图 `docs/shot-overview-light.png` / `shot-overview-dark.png` |
 | 功耗/温度 KPI | ✅ CPU 与 GPU 分卡分曲线（用户口径 2026-12-24）：6 张 KPI 卡 + 功耗/温度双系列图 |
+| M4 面板编辑器 | ✅ `web/editor.js`：12 列吸附网格（拖拽移动 / 改 span 3/4/6/8/12）、组件库九类（B.6）、右属性面板、底栏 保存/导入/导出/切换布局；服务端 `GET /api/v1/layouts?name=` 取单布局全文；种子布局 game/server/bigscreen；存证 `docs/shot-verify-editor-{light,game}.png`（17:50） |
 | 里程碑 | M1 采集核心 ✅ · M3 Web+WS+鉴权 ✅ · M13 快照骨架 ✅ · 其余见 §8 |
 
 ---
@@ -59,6 +60,8 @@
 - 坑 6：headless 页面定时器 ~1s 后冻结 → 前端加了 REST 轮询兜底 + `seedHistory()`（启动/断连时用服务端历史预填曲线）；WS 在 headless 下会主动 close，属环境行为非 bug
 - 坑 7：snap chromium 的 `/tmp` 是私有命名空间 → `--screenshot=/tmp/x.png` 落在 snap 自己的 tmpfs，宿主 `ls` 看不到；截图目标一律写 `/mnt/c/...` 绝对路径
 - 坑 8：`bash script.sh` 是非登录 shell，PATH 无 `/snap/bin` → 脚本里 chromium 写绝对路径 `/snap/bin/chromium`（`tools/shoot.sh` 已如此）
+- 坑 9：headless 截图不带 `theme=` 参数偶发竞态到暗 Token（顶栏按钮变黑块）→ 编辑器机位显式 `&theme=light`（shoot.sh 已锁）
+- 坑 10：pwsh→wsl 的**单引号**通道偶发静默无输出（两次复现）→ 验证命令走双引号 + `\&` 转义或脚本文件；双引号通道内再嵌 `\"` 会截断字符串
 
 ---
 
@@ -73,8 +76,8 @@ pulse-pro/
 ├── internal/model/        ← G.2 Sample/metricKey/能力清单 + store.go 时序环（3600 点/指标）
 ├── internal/provider/     ← E.3 抽象：provider.go 接口 + linux.go + mock.go
 ├── internal/server/       ← server.go（G.1 REST/agent）+ ws.go（RFC6455 + Hub）
-├── tools/                 ← ws_selftest.js：WS 订阅/退订/全订阅自检（零依赖，入参 `[port] [token]`）；shoot.sh：headless 截图存证脚本
-└── web/                   ← embed 前端：index.html / style.css / app.js / layouts/
+├── tools/                 ← ws_selftest.js：WS 订阅/退订/全订阅自检（零依赖，入参 `[port] [token]`）；shoot.sh：headless 截图存证（含编辑器机位）；m4-body.json：布局 POST 验收夹具
+└── web/                   ← embed 前端：index.html / style.css / app.js / editor.js（M4 编辑器）/ layouts/（默认 + game/server/bigscreen 种子）
 ```
 
 ---
@@ -132,6 +135,9 @@ curl -s 'http://127.0.0.1:8420/api/v1/capabilities?token=demo1234' | head -c 400
 curl -s 'http://127.0.0.1:8420/api/v1/agent/snapshot?token=demo1234&compact=1' | head -c 400
 curl -s 'http://127.0.0.1:8420/api/v1/layouts?token=demo1234'          # 内嵌 overview-default
 curl -s 'http://127.0.0.1:8420/api/v1/export?token=demo1234&format=csv&keys=cpu.total.util'
+curl -s 'http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=game-layout.json' | head -c 200   # 单布局全文（B.6 导入/切换）
+curl -s -X POST 'http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=m4-test' -d @tools/m4-body.json
+curl -s -X DELETE 'http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=m4-test.json'
 node tools/ws_selftest.js 8420 demo1234   # WS 订阅/退订/全订阅自检（入参 port+token，见 §4.5）
 ```
 
@@ -161,6 +167,7 @@ node tools/ws_selftest.js 8420 demo1234   # WS 订阅/退订/全订阅自检（�
 - 已知瞬态：linux 实例进程 CPU% 启动头几秒可 >100（snap 启动爆发 + lastProcTime/procPrev 节拍错配），数秒后收敛
 - §6 清理（2026-12-24）：调试日志改 `dbg()` + `-debug` 开关；unsubscribe 语义修复；`tools/ws_selftest.js` 在 mock 通过（单键过滤 / 静默+ack / 空 keys 全订阅）
 - 接手复验（2026-12-24 17:41，lead）：gofmt/vet/build 干净；双实例 healthz/metrics/processes/capabilities/agent snapshot/layouts/export 全通；`ws_selftest.js` WS_OK（单键过滤 3 帧 / unsubAck / 全订阅 22 键）；`shoot.sh` 四张 shot-verify 截图与 §0 口径一致（linux 功耗/温度=不可用、曲线区「暂无数据」占位、进程表 snapfuse 218.8% 即 §6.8 瞬态）
+- M4 验收（2026-12-24 17:48–17:50，lead）：编辑器渲染 overview-default 8 组件（值卡含「不可用」态、log_stream 行、stacked 占位标注 estimate=true、进程表）与 game-layout 7 组件（gauge 条式/热力/拓扑 ✓）；layouts 列表含 4 内嵌；`?name=` 全文 / POST / DELETE 往返通（夹具 `tools/m4-body.json`）；验收样例 L254「拖拽新增组合面板刷新后仍在」= POST 后 `?layout=data:m4-test.json` 可读回；headless 假象：进程表空 / 热力单桶 = 坑 6 定时器冻结，浏览器内 interval 重绘即有
 
 ---
 
@@ -176,6 +183,8 @@ node tools/ws_selftest.js 8420 demo1234   # WS 订阅/退订/全订阅自检（�
 8. linux 进程 CPU% 启动瞬态 >100（§5 末条）——M2 修节拍错配
 9. KPI 6 卡 vs SRS 4.10 的 4 卡：用户口径覆盖，差异已记录在 §1；M4 面板编辑器需支持 6 卡布局
 10. headless 截图时 `$D` 变量展开不可靠（pwsh here-string 通道）→ 截图命令一律写绝对路径
+11. stacked_area 的每进程历史堆叠待 M2 落库（现以进程快照分带并标注，不冒充历史）
+12. 编辑器拖拽/改尺寸为 pointer events，headless 验不了 → 需浏览器手动验收一次；flair 特效层（F 附录）字段已预留、动效未做
 
 ---
 
@@ -185,6 +194,7 @@ node tools/ws_selftest.js 8420 demo1234   # WS 订阅/退订/全订阅自检（�
 # 起双实例（mock 全域 / linux 真采）
 wsl -d Ubuntu -- bash -lc "cd /mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro && go build -o /tmp/pulsed ./cmd/pulsed && (nohup /tmp/pulsed -addr 0.0.0.0:8420 -provider mock -token demo1234 &) && (nohup /tmp/pulsed -addr 0.0.0.0:8421 -provider linux -token wsltest &)"
 # Windows 浏览器打开 http://localhost:8420/?token=demo1234 与 :8421/?token=wsltest
+# 编辑器机位：http://localhost:8420/?token=demo1234&edit=1&theme=light（可加 &layout=layouts%2Fgame-layout.json）
 # headless 截图复现（WSL 内，四张存证）：
 wsl -d Ubuntu -- bash /mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro/tools/shoot.sh
 ```
@@ -199,7 +209,7 @@ wsl -d Ubuntu -- bash /mnt/c/Users/wfsyb/Documents/deepseek-harness/default-work
 | M1 | 采集引擎（CPU/内存/磁盘/网络/温度/风扇/功耗）+ 进程树 | ✅ 核心（GUI 托盘未做） |
 | M2 | GPU/NVMe/电池 + 每进程归因堆叠 + 历史存储 + 告警 | ⬜ |
 | M3 | Web 服务 + WS 推送 + 基础面板 + 鉴权 | ✅ |
-| M4 | 拖拽面板编辑器 + 组件库 + 多布局 + 主题 + 视觉全量 | ⬜ |
+| M4 | 拖拽面板编辑器 + 组件库 + 多布局 + 主题 + 视觉全量 | ✅（editor.js 九类库 + 4 套布局 + 亮/暗；flair 特效层见 §6.12） |
 | M5 | 多机汇集 + mDNS + 只读分享 + 大屏 | ⬜（大屏模式开关已有） |
 | M6 | eBPF 下钻 + 会话录制回放 + 打包发布 | ⬜ |
 | M7/M8 | WindowsProvider + 安装包/服务/托盘 | ⬜ |

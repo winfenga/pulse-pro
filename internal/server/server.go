@@ -158,6 +158,22 @@ func (s *Server) handleLayouts(w http.ResponseWriter, r *http.Request) {
 	os.MkdirAll(dir, 0o755)
 	switch r.Method {
 	case http.MethodGet:
+		// GET ?name=<file.json>：取单个布局 JSON 全文（数据目录优先，内嵌兜底；B.6 导入/切换用）
+		if name := r.URL.Query().Get("name"); name != "" {
+			base := filepath.Base(name)
+			if b, err := os.ReadFile(filepath.Join(dir, base)); err == nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.Write(b)
+				return
+			}
+			if b, err := fs.ReadFile(web.FS(), "layouts/"+base); err == nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.Write(b)
+				return
+			}
+			writeJSON(w, 404, map[string]any{"status": "error", "error": "layout not found"})
+			return
+		}
 		var names []string
 		seen := map[string]bool{}
 		if ents, err := fs.ReadDir(web.FS(), "layouts"); err == nil {

@@ -1,0 +1,522 @@
+// Pulse Pro M4 · 拖拽面板编辑器（SRS 4.10/4.11、B.5 工具轨、B.6 锁定字段、G.4 布局 JSON）
+// 画布：12 列吸附网格（spanAllowed 3/4/6/8/12）；组件库 9 类（B.6）；
+// 右属性面板（指标/颜色/单位/时间范围/阈值）；底部 保存/导入/导出/切换布局（G.1 /api/v1/layouts）。
+(() => {
+  "use strict";
+  const PP = window.PP;
+  const $ = (s) => document.querySelector(s);
+  const cssv = PP.cssv;
+  const TR = { "5min": 300000, "1h": 3600000, "6h": 21600000, "24h": 86400000, "7d": 604800000 };
+  const GUTTER = 16, ROW_H = 128;
+
+  // B.6 组件库九类（M9 扩到 14 类时在此追加）
+  const TYPES = [
+    ["value_card", "数值卡"], ["line", "折线图"], ["stacked_area", "堆叠面积图"],
+    ["gauge", "仪表盘（条式，B.5 禁盘面）"], ["heatmap", "热力图"], ["topology", "拓扑图"],
+    ["log_stream", "日志流"], ["process_table", "进程表"], ["sparkline", "迷你曲线"],
+  ];
+  const DEF_SPAN = {
+    value_card: 3, line: 8, stacked_area: 12, gauge: 4, heatmap: 6,
+    topology: 4, log_stream: 4, process_table: 12, sparkline: 3,
+  };
+  const DEFAULT_KEY = {
+    value_card: "cpu.total.util", line: "cpu.total.util", stacked_area: "power.process.estimate",
+    gauge: "cooling.fan1.rpm", heatmap: "memory.used.percent", topology: "system.load1",
+    log_stream: "system.alert.count", process_table: "process.all", sparkline: "cpu.total.util",
+  };
+
+  const ed = {
+    layout: null, names: [], activeName: "", sel: null, booted: false,
+    timer: 0, procs: [], logLines: [],
+  };
+  const q = new URLSearchParams(location.search); // ?edit=1 进编辑器；?layout=<name> 指定布局（截图/验收用）
+
+  // ── 数据小工具（只读 PP.state） ──
+  const last = (k) => { const b = PP.state.buffers[k]; return b && b.length ? b[b.length - 1].v : null; };
+  const win = (k, ms) => {
+    const b = PP.state.buffers[k] || []; const cut = Date.now() - ms;
+    return b.filter((p) => p.ts >= cut);
+  };
+  const capSup = (k) => { const e = PP.state.caps.get(k); return !!e && e.support === "supported"; };
+  const colorOf = (c) => cssv(c.color || "--data-1", "#33BBEE");
+  const stOf = (v, th) => v == null || !th ? "ok" : v >= th.danger ? "danger" : v >= th.warn ? "warn" : "ok";
+  const stColor = (s) => cssv(s === "danger" ? "--status-danger" : s === "warn" ? "--status-warn" : "--status-ok", "#52C41A");
+
+  function firstSupportedKey() {
+    for (const e of PP.state.caps.values()) if (e.support === "supported") return e.metricKey;
+    return "cpu.total.util";
+  }
+
+  // ── 渲染：组件体（paintAll 每秒重绘数据区，不动结构/不抢焦点） ──
+  function paintBody(el, c) {
+    const ms = TR[c.timeRange] || 300000;
+    const key = c.metric.key;
+    if (c.type === "value_card") {
+      const v = last(key), na = !capSup(key) && v == null;
+      el.className = "ed-cbody ed-vc" + (na ? " na" : "");
+      el.style.borderColor = na ? "" : stColor(stOf(v, c.threshold));
+      el.innerHTML = `<span class="num">${na ? "—" : v == null ? "—" : fmtVal(v, c.metric.unit)}</span>` +
+        `<span class="unit">${c.metric.unit || ""} · ${c.metric.aggregate || "last"}${na ? " · 不可用" : ""}</span>`;
+      return;
+    }
+    if (c.type === "gauge") {
+      const v = last(key), mx = Math.max(c.threshold?.danger || 0, v || 0, 1) * 1.2;
+      const s = stColor(stOf(v, c.threshold));
+      el.className = "ed-cbody ed-gauge";
+      el.innerHTML = `<span class="num" style="font-size:22px;font-weight:800">${v == null ? "—" : fmtVal(v, c.metric.unit)} ${c.metric.unit || ""}</span>
+        <span class="track"><span class="fill" style="width:${v == null ? 0 : Math.min(100, v / mx * 100)}%;background:${s}"></span></span>
+        <span class="unit" style="font-size:10px;color:var(--text-secondary)">${v == null ? "不可用" : "满标 " + fmtVal(mx, c.metric.unit)}</span>`;
+      return;
+    }
+    if (c.type === "log_stream") {
+      ed.logLines.push({ ts: Date.now(), s: stOf(last(key), c.threshold), t: `${new Date().toLocaleTimeString("zh-CN", { hour12: false })} ${key}=${last(key) == null ? "—" : fmtVal(last(key), c.metric.unit)} ${c.threshold?.line ? "" : ""}` });
+      if (ed.logLines.length > 40) ed.logLines.splice(0, ed.logLines.length - 40);
+      el.className = "ed-cbody ed-log";
+      el.innerHTML = ed.logLines.map((l) => `<span class="${l.s}">${l.t}</span>`).join("");
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (c.type === "process_table") {
+      const rows = ed.procs.slice(0, 12).map((p) =>
+        `<tr><td class="num-col" style="text-align:left">${p.pid}</td><td>${p.name}</td><td class="num-col">${p.cpuPercent.toFixed(1)}</td><td class="num-col">${PP.fmtBytes(p.memRssBytes)}</td></tr>`).join("");
+      el.className = "ed-cbody";
+      el.innerHTML = `<table class="proc-table"><thead><tr><th>PID</th><th>名称</th><th class="num-col">CPU%</th><th class="num-col">RSS</th></tr></thead><tbody>${rows || `<tr><td colspan="4" class="empty">无进程数据</td></tr>`}</tbody></table>`;
+      return;
+    }
+    if (c.type === "topology") {
+      el.className = "ed-cbody";
+      el.innerHTML = topoSvg(c);
+      return;
+    }
+    // 图类：line / stacked_area / heatmap / sparkline → canvas
+    el.className = "ed-cbody";
+    el.innerHTML = `<canvas style="width:100%;height:100%;min-height:56px"></canvas>`;
+    const cv = el.firstChild;
+    if (c.type === "heatmap") drawHeatmap(cv, c, ms);
+    else if (c.type === "stacked_area") drawStacked(cv, c, ms);
+    else drawLine(cv, c, ms, c.type === "sparkline");
+  }
+
+  const fmtVal = (v, unit) => {
+    if (unit === "GB" || unit === "bytes") return PP.fmtBytes(v);
+    if (unit === "%") return v.toFixed(1);
+    return Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1);
+  };
+
+  function axes(ctx, W, H, lo, hi, pts, unit) {
+    ctx.strokeStyle = cssv("--border-subtle", "#242C3D"); ctx.lineWidth = 1;
+    ctx.font = "10px ui-monospace, Menlo, Consolas, monospace";
+    for (let i = 0; i <= 2; i++) {
+      const y = 6 + (H - 22) * i / 2;
+      ctx.beginPath(); ctx.moveTo(30, y); ctx.lineTo(W - 4, y); ctx.stroke();
+      ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+      const val = hi - (hi - lo) * i / 2;
+      ctx.fillText(val.toFixed(val >= 100 ? 0 : 1), 2, y + 3);
+    }
+    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    ctx.fillText(unit || "", 30, H - 6);
+    if (!pts.length) {
+      ctx.fillStyle = cssv("--text-disabled", "#525B6E");
+      ctx.fillText("暂无数据（等待推送）", 36, H / 2);
+    }
+  }
+  const spanOf = (pts) => {
+    let t0 = Infinity, t1 = -Infinity;
+    for (const p of pts) { if (p.ts < t0) t0 = p.ts; if (p.ts > t1) t1 = p.ts; }
+    return { t0, t1, span: Math.max(t1 - t0, 1) };
+  };
+
+  function drawLine(cv, c, ms, mini) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = cv.clientWidth || 300, H = cv.clientHeight || 120;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
+    const pts = win(c.metric.key, ms);
+    let lo = 0, hi = 100;
+    if (pts.length) {
+      lo = Math.min(...pts.map((p) => p.v)); hi = Math.max(...pts.map((p) => p.v));
+      if (hi - lo < 1e-6) hi = lo + 1;
+      const pad = (hi - lo) * 0.15; lo -= pad; hi += pad;
+    }
+    axes(ctx, W, H, lo, hi, pts, c.metric.unit);
+    const th = c.threshold;
+    const drawTh = (tv, col) => {
+      if (tv == null || !th?.line || tv < lo || tv > hi) return;
+      const y = 6 + (H - 22) * (hi - tv) / (hi - lo);
+      ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = col;
+      ctx.beginPath(); ctx.moveTo(30, y); ctx.lineTo(W - 4, y); ctx.stroke(); ctx.restore();
+    };
+    drawTh(th?.warn, cssv("--status-warn", "#FAAD14"));
+    drawTh(th?.danger, cssv("--status-danger", "#F5222D"));
+    if (pts.length > 1) {
+      const { t0, span } = spanOf(pts);
+      ctx.strokeStyle = colorOf(c); ctx.lineWidth = 2; ctx.beginPath();
+      pts.forEach((p, i) => {
+        const x = 30 + (W - 34) * (p.ts - t0) / span;
+        const y = 6 + (H - 22) * (hi - p.v) / (hi - lo);
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+  }
+
+  function drawStacked(cv, c, ms) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = cv.clientWidth || 300, H = cv.clientHeight || 120;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
+    // 进程归因堆叠：每进程历史序列 M2 才落库，此处以当前进程快照分带（标注，不冒充历史）
+    const bands = c.metric.processAttribution
+      ? ed.procs.slice(0, 5).map((p) => ({ label: p.name, v: p.cpuPercent }))
+      : (c.metric.stackKeys || [c.metric.key]).map((k) => ({ label: k, v: last(k) || 0 }));
+    const total = bands.reduce((a, b) => a + b.v, 0) || 1;
+    let y = H - 6;
+    const cols = ["--data-1", "--data-2", "--data-3", "--data-5", "--data-error"];
+    bands.forEach((b, i) => {
+      const h = Math.max(2, (b.v / total) * (H - 20));
+      ctx.fillStyle = cssv(cols[i % cols.length], "#33BBEE");
+      ctx.fillRect(30, y - h, W - 34, h);
+      ctx.fillStyle = cssv("--bg-card", "#141A28");
+      ctx.font = "10px ui-monospace, Menlo, monospace";
+      if (h > 12) ctx.fillText(`${b.label} ${b.v.toFixed(1)}`, 34, y - h / 2 + 3);
+      y -= h;
+    });
+    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    ctx.fillText(c.metric.processAttribution ? "进程快照分带（历史堆叠 M2）· estimate=true" : (c.metric.unit || ""), 30, H - 2);
+  }
+
+  function drawHeatmap(cv, c, ms) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = cv.clientWidth || 300, H = cv.clientHeight || 120;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
+    const pts = win(c.metric.key, ms);
+    const N = 48, bw = (W - 30) / N;
+    const buckets = new Array(N).fill(null);
+    const t0 = Date.now() - ms;
+    for (const p of pts) {
+      const i = Math.min(N - 1, Math.max(0, Math.floor((p.ts - t0) / ms * N)));
+      (buckets[i] || (buckets[i] = [])).push(p.v);
+    }
+    const avgs = buckets.map((b) => b ? b.reduce((a, x) => a + x, 0) / b.length : null);
+    const vals = avgs.filter((x) => x != null);
+    const lo = vals.length ? Math.min(...vals) : 0, hi = vals.length ? Math.max(...vals) : 1;
+    const mix = (t) => {
+      const A = [0, 119, 187], B = [51, 187, 238], C = [250, 173, 20], D = [245, 34, 45];
+      const seg = (p, q, u) => p.map((x, i) => Math.round(x + (q[i] - x) * u));
+      return t < .5 ? seg(A, B, t * 2) : t < .75 ? seg(B, C, (t - .5) * 4) : seg(C, D, (t - .75) * 4);
+    };
+    avgs.forEach((v, i) => {
+      if (v == null) return;
+      const t = hi === lo ? 0 : (v - lo) / (hi - lo);
+      const [r, g, b] = mix(t);
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(30 + i * bw, 6, Math.max(1, bw - 1), H - 22);
+    });
+    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    ctx.font = "10px ui-monospace, Menlo, monospace";
+    ctx.fillText(`${c.metric.key} ${lo.toFixed(1)}–${hi.toFixed(1)}${c.metric.unit || ""} · 48 桶`, 30, H - 6);
+  }
+
+  function topoSvg(c) {
+    const subs = [
+      ["cpu", /cpu\./], ["memory", /memory\./], ["disk", /disk\./], ["net", /net\./],
+      ["cooling", /cooling\./], ["power", /power\./], ["gpu", /gpu\./], ["system", /system\./],
+    ];
+    const cx = 130, cy = 62;
+    let s = `<svg class="ed-topo" viewBox="0 0 260 130" xmlns="http://www.w3.org/2000/svg">`;
+    subs.forEach(([name, re], i) => {
+      const a = i / subs.length * Math.PI * 2 - Math.PI / 2;
+      const x = cx + Math.cos(a) * 88, y = cy + Math.sin(a) * 46;
+      const hit = Array.from(PP.state.caps.values()).find((e) => re.test(e.metricKey) && e.support === "supported");
+      const v = hit ? last(hit.metricKey) : null;
+      const col = hit ? (v != null && v > (name === "cpu" ? 85 : 1e18) ? cssv("--status-danger", "#F5222D") : cssv("--status-ok", "#52C41A")) : cssv("--text-disabled", "#525B6E");
+      s += `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="${cssv("--border-subtle", "#242C3D")}" stroke-width="1"/>`;
+      s += `<circle cx="${x}" cy="${y}" r="7" fill="${col}"/>`;
+      s += `<text x="${x + 10}" y="${y + 3}" font-size="10" fill="${cssv("--text-secondary", "#8A93A6")}" font-family="monospace">${name}${hit ? " ✓" : " ✕"}</text>`;
+    });
+    s += `<circle cx="${cx}" cy="${cy}" r="12" fill="${colorOf(c)}"/>`;
+    s += `<text x="${cx}" y="${cy + 3.5}" font-size="10" text-anchor="middle" fill="#fff" font-family="monospace">node</text></svg>`;
+    return s;
+  }
+
+  // ── 画布结构渲染（B.6 position：colStart/row/colSpan/rowSpan → CSS grid 放置） ──
+  function renderCanvas() {
+    const cv = $("#ed-canvas");
+    cv.innerHTML = "";
+    for (const c of ed.layout.components) {
+      const el = document.createElement("div");
+      el.className = "ed-comp" + (ed.sel === c.id ? " sel" : "");
+      el.dataset.id = c.id;
+      el.style.gridColumn = `${c.position.colStart} / span ${c.position.colSpan}`;
+      el.style.gridRow = `${c.position.row} / span ${c.position.rowSpan}`;
+      el.innerHTML = `<div class="ed-head"><span class="ed-title">${c.title || c.id}</span>
+        <span class="ed-type">${c.type}</span><button class="ed-del-comp" title="删除组件">×</button></div>
+        <div class="ed-cbody"></div><div class="ed-rs" title="拖拽改尺寸（吸附 spanAllowed）"></div>`;
+      cv.appendChild(el);
+      bindComp(el, c);
+      paintBody(el.querySelector(".ed-cbody"), c);
+    }
+    paintProps();
+  }
+
+  function paintAll() {
+    for (const el of Array.from($("#ed-canvas").children)) {
+      const c = ed.layout.components.find((x) => x.id === el.dataset.id);
+      if (c) paintBody(el.querySelector(".ed-cbody"), c);
+    }
+  }
+
+  // ── 拖拽移动 / 拖拽改尺寸（网格吸附） ──
+  function bindComp(el, c) {
+    el.addEventListener("pointerdown", (ev) => {
+      if (ev.target.closest(".ed-del-comp")) return;
+      ed.sel = c.id; renderCanvasSel(); paintProps();
+    });
+    el.querySelector(".ed-del-comp").addEventListener("click", () => {
+      ed.layout.components = ed.layout.components.filter((x) => x.id !== c.id);
+      if (ed.sel === c.id) ed.sel = null;
+      renderCanvas();
+    });
+    const head = el.querySelector(".ed-head");
+    head.addEventListener("pointerdown", (ev) => {
+      if (ev.target.closest(".ed-del-comp")) return;
+      ev.preventDefault();
+      const rect = $("#ed-canvas").getBoundingClientRect();
+      const pitchX = (rect.width + GUTTER) / 12, pitchY = ROW_H + GUTTER;
+      const sx = ev.clientX, sy = ev.clientY;
+      const c0 = c.position.colStart, r0 = c.position.row;
+      let cs = c0, rs = r0;
+      const move = (e) => {
+        cs = Math.min(12 - c.position.colSpan + 1, Math.max(1, c0 + Math.round((e.clientX - sx) / pitchX)));
+        rs = Math.max(1, r0 + Math.round((e.clientY - sy) / pitchY));
+        el.style.gridColumn = `${cs} / span ${c.position.colSpan}`;
+        el.style.gridRow = `${rs} / span ${c.position.rowSpan}`;
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        c.position.colStart = cs; c.position.row = rs;
+        renderCanvas();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+    const rs = el.querySelector(".ed-rs");
+    rs.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      const rect = $("#ed-canvas").getBoundingClientRect();
+      const pitchX = (rect.width + GUTTER) / 12, pitchY = ROW_H + GUTTER;
+      const sx = ev.clientX, sy = ev.clientY;
+      const sp0 = c.position.colSpan, rp0 = c.position.rowSpan;
+      let ns = sp0, nr = rp0;
+      const allowed = ed.layout.grid?.spanAllowed || [3, 4, 6, 8, 12];
+      const snapSpan = (v) => allowed.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a, allowed[0]);
+      const move = (e) => {
+        ns = Math.max(1, Math.min(13 - c.position.colStart, snapSpan(sp0 + Math.round((e.clientX - sx) / pitchX))));
+        nr = Math.max(1, rp0 + Math.round((e.clientY - sy) / pitchY));
+        el.style.gridColumn = `${c.position.colStart} / span ${ns}`;
+        el.style.gridRow = `${c.position.row} / span ${nr}`;
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        c.position.colSpan = ns; c.position.rowSpan = nr;
+        renderCanvas();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+    });
+  }
+  function renderCanvasSel() {
+    for (const el of Array.from($("#ed-canvas").children))
+      el.classList.toggle("sel", el.dataset.id === ed.sel);
+  }
+
+  // ── 属性面板（4.10：指标/颜色/单位/时间范围/阈值线） ──
+  function paintProps() {
+    const box = $("#ed-props");
+    const c = ed.layout.components.find((x) => x.id === ed.sel);
+    box.hidden = !c;
+    if (!c) { box.innerHTML = ""; return; }
+    const p = c.position;
+    box.innerHTML = `<span class="ed-props-title">属性 · ${c.type}</span>
+      <span class="ed-metric">id=${c.id} · col ${p.colStart}+${p.colSpan} · row ${p.row}+${p.rowSpan}</span>
+      <label>标题<input data-f="title" value="${esc(c.title)}"></label>
+      <label>metricKey<input data-f="key" list="ed-keys" value="${esc(c.metric.key)}">
+        <datalist id="ed-keys">${Array.from(PP.state.caps.keys()).map((k) => `<option value="${k}">`).join("")}</datalist></label>
+      <label>aggregate<select data-f="agg">${["last", "avg", "sum", "max", "min"].map((a) => `<option${a === (c.metric.aggregate || "last") ? " selected" : ""}>${a}</option>`).join("")}</select></label>
+      <label>unit<input data-f="unit" value="${esc(c.metric.unit || "")}"></label>
+      <label>color<select data-f="color">${["--data-1", "--data-2", "--data-3", "--data-4", "--data-5", "--data-error", "--status-info", "--status-ok", "--status-warn", "--status-danger"].map((k) => `<option value="${k}"${k === c.color ? " selected" : ""}>${k}</option>`).join("")}</select></label>
+      <label>timeRange<select data-f="tr">${Object.keys(TR).map((k) => `<option${k === (c.timeRange || "5min") ? " selected" : ""}>${k}</option>`).join("")}</select></label>
+      <label>warn<input data-f="warn" type="number" step="any" value="${c.threshold?.warn ?? 0}"></label>
+      <label>danger<input data-f="danger" type="number" step="any" value="${c.threshold?.danger ?? 0}"></label>
+      <label>阈值线<input data-f="line" type="checkbox" ${c.threshold?.line ? "checked" : ""}></label>
+      <label>refreshMs<input data-f="refresh" type="number" step="100" value="${c.refreshMs ?? 1000}"></label>
+      <label>description<input data-f="desc" value="${esc(c.description || "")}"></label>`;
+    box.oninput = (ev) => {
+      const f = ev.target.dataset.f; if (!f) return;
+      const v = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value;
+      if (f === "title") c.title = v;
+      else if (f === "key") c.metric.key = v;
+      else if (f === "agg") c.metric.aggregate = v;
+      else if (f === "unit") c.metric.unit = v;
+      else if (f === "color") c.color = v;
+      else if (f === "tr") c.timeRange = v;
+      else if (f === "warn") c.threshold.warn = +v;
+      else if (f === "danger") c.threshold.danger = +v;
+      else if (f === "line") c.threshold.line = v;
+      else if (f === "refresh") c.refreshMs = +v;
+      else if (f === "desc") c.description = v;
+      paintAll();
+      if (f === "title") renderCanvas(); // 标题在画布结构里需重建；属性面板独立，不丢焦点
+    };
+  }
+  const esc = (s) => String(s).replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+  // ── 组件库抽屉（B.5：点击加入画布首个空行） ──
+  function paintLib() {
+    const lib = $("#ed-lib");
+    lib.innerHTML = `<span class="ed-lib-title">组件库（B.6 九类）</span>` +
+      TYPES.map(([t, label]) => `<button class="btn" data-t="${t}">${label} · 默认跨 ${DEF_SPAN[t]} 列</button>`).join("");
+    lib.onclick = (ev) => {
+      const b = ev.target.closest("button[data-t]"); if (!b) return;
+      addComp(b.dataset.t);
+    };
+  }
+  function addComp(type) {
+    const comps = ed.layout.components;
+    let row = 1;
+    for (const c of comps) row = Math.max(row, c.position.row + c.position.rowSpan);
+    const n = comps.filter((c) => c.type === type).length + 1;
+    const key = DEFAULT_KEY[type] && capSup(DEFAULT_KEY[type]) ? DEFAULT_KEY[type] : firstSupportedKey();
+    const c = {
+      id: type + "-" + n + "-" + Date.now().toString(36), type,
+      title: (TYPES.find((x) => x[0] === type) || [type, type])[1] + " " + n,
+      metric: { key, aggregate: "last", unit: unitOf(key), processAttribution: type === "stacked_area" || type === "process_table" },
+      position: { colStart: 1, row, colSpan: DEF_SPAN[type], rowSpan: 1 },
+      color: "--data-1", timeRange: "5min",
+      threshold: { warn: 0, danger: 0, line: type === "line" || type === "value_card" },
+      refreshMs: 1000, description: "",
+    };
+    comps.push(c);
+    ed.sel = c.id;
+    renderCanvas();
+  }
+  function unitOf(k) {
+    const e = PP.state.caps.get(k);
+    if (/temp/.test(k)) return "°C";
+    if (/watts|package|\.estimate/.test(k)) return "W";
+    if (/util|percent/.test(k)) return "%";
+    if (/bytes/.test(k)) return "bytes";
+    return e ? "mixed" : "";
+  }
+
+  // ── 布局加载 / 列表 / 保存 / 导入导出 / 切换（G.1 /api/v1/layouts） ──
+  const tokenUrl = (path) => path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(PP.getToken());
+  async function loadNames() {
+    const res = await PP.api("/api/v1/layouts");
+    ed.names = res.layouts || [];
+    const sel = $("#ed-layout");
+    sel.innerHTML = ed.names.map((n) => `<option${n === ed.activeName ? " selected" : ""}>${n}</option>`).join("");
+  }
+  async function loadLayout(name) {
+    ed.activeName = name;
+    localStorage.setItem("pulse_layout", name);
+    const file = name.replace(/^data:/, "");
+    const res = await fetch(tokenUrl("/api/v1/layouts?name=" + encodeURIComponent(file))).then((r) => r.json());
+    ed.layout = normalize(res);
+    ed.sel = null;
+    $("#ed-layout").value = name;
+    renderCanvas();
+    status(`${name} · ${ed.layout.components.length} 组件 · v${ed.layout.version}`);
+  }
+  function normalize(L) {
+    L.grid = L.grid || { columns: 12, gutter: 16, spanAllowed: [3, 4, 6, 8, 12] };
+    L.components = L.components || [];
+    L.version = L.version || 1;
+    for (const c of L.components) {
+      c.position = c.position || { colStart: 1, row: 1, colSpan: 3, rowSpan: 1 };
+      c.metric = c.metric || { key: "cpu.total.util", aggregate: "last" };
+      c.threshold = c.threshold || { warn: 0, danger: 0, line: false };
+      c.color = c.color || "--data-1";
+      c.timeRange = c.timeRange || "5min";
+      c.refreshMs = c.refreshMs || 1000;
+    }
+    return L;
+  }
+  async function save() {
+    const L = ed.layout;
+    L.version = (L.version || 1) + 1;
+    const r = await fetch(tokenUrl("/api/v1/layouts?name=" + encodeURIComponent(L.layoutId)),
+      { method: "POST", body: JSON.stringify(L) }).then((r) => r.json());
+    status(r.saved ? `已保存 ${r.saved} v${L.version}` : "保存失败");
+    await loadNames();
+    ed.activeName = "data:" + r.saved;
+    localStorage.setItem("pulse_layout", ed.activeName);
+    $("#ed-layout").value = ed.activeName;
+  }
+  function exportJson() {
+    const blob = new Blob([JSON.stringify(ed.layout, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = ed.layout.layoutId + ".json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+  function importFile(file) {
+    file.text().then((t) => {
+      try {
+        const L = normalize(JSON.parse(t));
+        ed.layout = L; ed.sel = null;
+        ed.activeName = "data:" + L.layoutId + ".json";
+        renderCanvas(); loadNames();
+        status(`已导入 ${L.layoutId}（未保存）`);
+      } catch (e) { status("导入失败：" + e.message); }
+    });
+  }
+  async function delLayout() {
+    const file = ed.activeName.replace(/^data:/, "");
+    await fetch(tokenUrl("/api/v1/layouts?name=" + encodeURIComponent(file)), { method: "DELETE" });
+    await loadNames();
+    if (ed.names.length) await loadLayout(ed.names[0]);
+  }
+  const status = (t) => { $("#ed-status").textContent = t; };
+
+  // ── 模式切换（顶栏「编辑」/ 侧栏「面板编辑」） ──
+  async function setEditing(on) {
+    document.body.classList.toggle("editing", on);
+    $("#sec-editor").hidden = !on;
+    $("#btn-editor").classList.toggle("btn-primary", on);
+    clearInterval(ed.timer);
+    if (on) {
+      if (!ed.booted) {
+        ed.booted = true;
+        paintLib();
+        await loadNames();
+        ed.activeName = q.get("layout") || localStorage.getItem("pulse_layout") ||
+          ed.names.find((n) => n.endsWith("overview-default.json")) || ed.names[0] || "layouts/overview-default.json";
+      }
+      if (!ed.layout) await loadLayout(ed.activeName);
+      fetchProcs();
+      ed.timer = setInterval(() => { paintAll(); fetchProcs(); }, 1000);
+    }
+  }
+  async function fetchProcs() {
+    try { ed.procs = (await PP.api("/api/v1/processes")).processes || []; } catch { }
+  }
+
+  $("#btn-editor").addEventListener("click", () => setEditing(!document.body.classList.contains("editing")));
+  $("#nav-editor").addEventListener("click", (ev) => {
+    ev.preventDefault();
+    setEditing(true);
+  });
+  $("#ed-layout").addEventListener("change", (ev) => loadLayout(ev.target.value));
+  $("#ed-save").addEventListener("click", save);
+  $("#ed-export").addEventListener("click", exportJson);
+  $("#ed-del").addEventListener("click", delLayout);
+  $("#ed-lib-toggle").addEventListener("click", () => { const l = $("#ed-lib"); l.hidden = !l.hidden; });
+  $("#ed-import").addEventListener("click", () => $("#ed-file").click());
+  $("#ed-file").addEventListener("change", (ev) => ev.target.files[0] && importFile(ev.target.files[0]));
+  if (q.get("edit") === "1") setEditing(true);
+})();

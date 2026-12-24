@@ -6,7 +6,7 @@ import (
 	"io/fs"
 )
 
-//go:embed index.html style.css app.js layouts
+//go:embed index.html style.css app.js editor.js layouts
 var files embed.FS
 
 func FS() fs.FS { return files }

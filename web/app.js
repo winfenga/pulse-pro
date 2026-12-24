@@ -374,4 +374,7 @@
   setInterval(loadMetricsREST, 1000);
   loadMetricsREST();
   seedHistory();
+
+  // editor.js（M4）共享：缓冲区 / Token 取色 / REST / 字节格式化
+  window.PP = { state, cssv, api, fmtBytes, getToken: () => token };
 })();

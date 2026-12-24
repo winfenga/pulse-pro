@@ -14,4 +14,7 @@ shot shot-verify-mock-light.png 'http://127.0.0.1:8420/?token=demo1234'
 shot shot-verify-mock-dark.png  'http://127.0.0.1:8420/?token=demo1234&theme=dark'
 shot shot-verify-linux-light.png 'http://127.0.0.1:8421/?token=wsltest'
 shot shot-verify-linux-dark.png  'http://127.0.0.1:8421/?token=wsltest&theme=dark'
+# M4 编辑器机位（?edit=1 / ?layout=；theme 显式指定，防 headless 主题竞态）
+shot shot-verify-editor-light.png 'http://127.0.0.1:8420/?token=demo1234&edit=1&theme=light'
+shot shot-verify-editor-game.png  'http://127.0.0.1:8420/?token=demo1234&edit=1&theme=light&layout=layouts%2Fgame-layout.json'
 ls -l "$D"/shot-verify-*.png

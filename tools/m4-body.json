@@ -1,0 +1,13 @@
+{
+  "layoutId": "m4-test",
+  "name": "M4 验收布局",
+  "version": 1,
+  "grid": { "columns": 12, "gutter": 16, "spanAllowed": [3, 4, 6, 8, 12] },
+  "components": [
+    { "id": "t1", "type": "value_card", "title": "T 卡",
+      "metric": { "key": "cpu.total.util", "aggregate": "last", "unit": "%" },
+      "position": { "colStart": 1, "row": 1, "colSpan": 3, "rowSpan": 1 },
+      "color": "--data-1", "timeRange": "5min", "threshold": { "warn": 75, "danger": 90, "line": true },
+      "refreshMs": 1000 }
+  ]
+}

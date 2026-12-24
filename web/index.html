@@ -26,6 +26,7 @@
       <button data-range="604800000">7d</button>
     </div>
     <button id="btn-theme" class="btn" title="亮/暗主题切换（B.1 基线 + 亮色）">暗色</button>
+    <button id="btn-editor" class="btn" title="面板编辑器（M4 / 4.10 / B.6）">编辑</button>
     <button id="btn-bigscreen" class="btn" title="大屏模式（4.7）">大屏</button>
   </div>
   <div class="topbar-right">
@@ -44,6 +45,7 @@
     <a href="#sec-processes" class="nav-item"><span class="nav-ico">☰</span>进程</a>
     <a href="#sec-capabilities" class="nav-item"><span class="nav-ico">⚙</span>能力清单</a>
     <a href="#sec-agent" class="nav-item"><span class="nav-ico">⌘</span>Agent 快照</a>
+    <a href="#sec-editor" class="nav-item" id="nav-editor"><span class="nav-ico">⧉</span>面板编辑</a>
   </nav>
 
   <main class="content">
@@ -127,9 +129,31 @@
       <pre id="agent-pre" class="agent-pre">（点击打开；compact=1 默认瘦身快照，L.2）</pre>
     </section>
 
-    <footer class="foot">Pulse Pro SRS V1.0 · 骨架 M1/M3 · 深色 Token 按附录 B.1</footer>
+    <!-- M4 面板编辑器（4.10 / 4.11 / B.5 / B.6 / G.4） -->
+    <section id="sec-editor" hidden>
+      <div class="ed-bar">
+        <span class="card-title">面板编辑器</span>
+        <span class="card-sub">12 列吸附网格 · span 3/4/6/8/12 · 布局 JSON 见 B.6</span>
+        <select id="ed-layout" class="ed-select" title="切换布局（多布局保存/切换/导入导出）"></select>
+        <button id="ed-save" class="btn btn-primary" title="POST /api/v1/layouts">保存</button>
+        <button id="ed-import" class="btn" title="导入布局 JSON">导入</button>
+        <input id="ed-file" type="file" accept=".json,application/json" hidden>
+        <button id="ed-export" class="btn" title="导出当前布局 JSON">导出</button>
+        <button id="ed-del" class="btn" title="删除数据目录中的布局">删除</button>
+        <button id="ed-lib-toggle" class="btn" title="组件库抽屉（B.5 工具轨）">组件库</button>
+        <span id="ed-status" class="card-sub"></span>
+      </div>
+      <div class="ed-body">
+        <div id="ed-canvas" class="ed-canvas"></div>
+        <aside id="ed-lib" class="ed-lib" hidden></aside>
+        <aside id="ed-props" class="ed-props" hidden></aside>
+      </div>
+    </section>
+
+    <footer class="foot">Pulse Pro SRS V1.0 · M1/M3/M4 · 深色 Token 按附录 B.1</footer>
   </main>
 </div>
 <script src="app.js"></script>
+<script src="editor.js"></script>
 </body>
 </html>
