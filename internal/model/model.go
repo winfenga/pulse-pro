@@ -86,11 +86,43 @@ type CapabilityReport struct {
 }
 
 // ProcessInfo 进程摘要（2.2 / E.2）。
+// M2：多维占用（CPU / RSS / PSS / IO / 线程）供进程表与堆叠归因排序（2.2「多维排序」）。
 type ProcessInfo struct {
 	PID         int     `json:"pid"`
 	Name        string  `json:"name"`
 	PPID        int     `json:"ppid"`
 	CPUUtilPct  float64 `json:"cpuPercent"`
 	MemRSSBytes int64   `json:"memRssBytes"`
+	MemPSSBytes int64   `json:"memPssBytes,omitempty"`  // smaps_rollup Pss（无权限则省略，不补 0）
+	IOResBytes  int64   `json:"ioReadBytes,omitempty"`  // /proc/pid/io 累计读字节（快照值，非速率）
+	IOWrBytes   int64   `json:"ioWriteBytes,omitempty"` // /proc/pid/io 累计写字节
+	Threads     int     `json:"threads,omitempty"`
 	Cmdline     string  `json:"cmdline,omitempty"`
 }
+
+// Alert（2.3 智能诊断与告警 / L.3 alerts）。
+// 分级 info/warn/critical；状态 active/cleared；静音与持续时长如实回报，不靠颜色单独承载语义。
+type Alert struct {
+	ID        string  `json:"id"` // 规则键：metricKey + op + level，去重与静音用
+	MetricKey string  `json:"metricKey"`
+	Level     string  `json:"level"` // info | warn | critical
+	State     string  `json:"state"` // active | cleared
+	Value     float64 `json:"value"`
+	Threshold float64 `json:"threshold"`
+	Unit      string  `json:"unit"`
+	DurationS int     `json:"durationS"` // 已持续秒数（2.3「持续 N 秒才触发」）
+	Muted     bool    `json:"muted"`
+	Message   string  `json:"message"`   // 人话解释（2.3）
+	StartedAt int64   `json:"startedAt"` // ms epoch
+	UpdatedAt int64   `json:"updatedAt"`
+	NodeID    string  `json:"nodeId"`
+}
+
+// 告警分级常量（2.3）。
+const (
+	LInfo     = "info"
+	LWarn     = "warn"
+	LCritical = "critical"
+	AActive   = "active"
+	ACleared  = "cleared"
+)

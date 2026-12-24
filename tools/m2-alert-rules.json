@@ -1,0 +1,10 @@
+[
+  { "key": "cpu.total.util", "op": "gt", "threshold": 5, "level": "warn", "sustainedS": 3,
+    "humanReason": "CPU 占用 {v}% 超过演示阈值 {th}%", "humanTip": "演示告警条：看进程表与归因堆叠图" },
+  { "key": "gpu.0.util", "op": "gt", "threshold": 5, "level": "critical", "sustainedS": 3,
+    "humanReason": "GPU 利用率 {v}% 超过演示阈值 {th}%", "humanTip": "演示严重级：红色 + ▲ + 文字" },
+  { "key": "memory.used.percent", "op": "gt", "threshold": 10, "level": "info", "sigma": 0,
+    "humanReason": "内存已用 {v}%（提示级演示）", "humanTip": "提示级不应使用红色系（B.4 状态色隔离）" },
+  { "key": "cooling.cpu.temp_c", "op": "gt", "threshold": 0, "level": "info", "sigma": 2.5, "baselineS": 120, "minSamples": 8,
+    "humanReason": "CPU 温度 {v}°C 偏离基线（>均值+2.5σ）", "humanTip": "基线规则：学习本机正常区间后偏离才告警（2.3）" }
+]

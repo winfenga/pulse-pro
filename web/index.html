@@ -42,6 +42,7 @@
 <div class="shell">
   <nav class="sidebar" id="sidebar">
     <a href="#sec-overview" class="nav-item active"><span class="nav-ico">▦</span>总览</a>
+    <a href="#sec-attribution" class="nav-item"><span class="nav-ico">▤</span>归因堆叠</a>
     <a href="#sec-processes" class="nav-item"><span class="nav-ico">☰</span>进程</a>
     <a href="#sec-capabilities" class="nav-item"><span class="nav-ico">⚙</span>能力清单</a>
     <a href="#sec-agent" class="nav-item"><span class="nav-ico">⌘</span>Agent 快照</a>
@@ -94,7 +95,8 @@
         <canvas id="chart-temp" height="320"></canvas>
       </div>
       <div class="card" style="grid-column: span 4;">
-        <div class="card-head"><span class="card-title">告警与节点状态</span></div>
+        <div class="card-head"><span class="card-title">告警与节点状态</span>
+          <span class="card-sub" id="alert-summary">—</span></div>
         <div id="alert-list" class="alert-list">
           <div class="alert-item ok"><span class="icon">✓</span><span>正常 · 无活动告警</span></div>
         </div>
@@ -102,13 +104,39 @@
       </div>
     </section>
 
-    <!-- 第三行：全宽进程堆叠（M2）占位 + 进程表 -->
+    <!-- 第三行：全宽进程归因堆叠面积图（M2 / 2.2 / §6.11 真实历史） -->
+    <section id="sec-attribution" class="card">
+      <div class="card-head">
+        <span class="card-title">进程占用归因 · 堆叠面积</span>
+        <span class="card-sub" id="attr-note">按进程堆叠 · 真实历史（/api/v1/process-history）</span>
+        <select id="attr-key" class="ed-select" title="归因指标键（2.2 进程关联视图）">
+          <option value="process.cpu.util">CPU 占用 %</option>
+          <option value="process.mem.rss">内存 RSS</option>
+          <option value="process.mem.pss">内存 PSS</option>
+          <option value="process.io.read.bps">IO 读 bps</option>
+          <option value="power.process.estimate">能耗归因 W（估算）</option>
+          <option value="gpu.0.vram.process">显存/进程</option>
+        </select>
+        <span class="card-sub" id="attr-estimate" hidden>estimate=true</span>
+      </div>
+      <canvas id="chart-stack" height="260"></canvas>
+    </section>
+
+    <!-- 第四行：进程表（2.2 多维排序：CPU / RSS / PSS / 线程 / IO） -->
     <section id="sec-processes" class="card">
-      <div class="card-head"><span class="card-title">进程占用</span><span class="card-sub">按 CPU% 排序 · 2s 刷新</span></div>
+      <div class="card-head"><span class="card-title">进程占用</span>
+        <select id="proc-sort" class="ed-select" title="多维排序（2.2）">
+          <option value="cpuPercent">按 CPU%</option>
+          <option value="memRssBytes">按 RSS</option>
+          <option value="memPssBytes">按 PSS</option>
+          <option value="ioTotal">按 IO 累计</option>
+          <option value="threads">按线程数</option>
+        </select>
+        <span class="card-sub">2s 刷新 · PSS 需 smaps_rollup 权限</span></div>
       <div class="proc-wrap">
         <table class="proc-table" id="proc-table">
-          <thead><tr><th>PID</th><th>名称</th><th class="num-col">CPU%</th><th class="num-col">RSS</th><th>命令行</th></tr></thead>
-          <tbody><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+          <thead><tr><th>PID</th><th>名称</th><th class="num-col">CPU%</th><th class="num-col">RSS</th><th class="num-col">PSS</th><th class="num-col">线程</th><th class="num-col">IO 累计</th><th>命令行</th></tr></thead>
+          <tbody><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
         </table>
       </div>
     </section>

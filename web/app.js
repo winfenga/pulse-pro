@@ -16,6 +16,8 @@
     gpuTempKeys: [],      // GPU 温度键
     lastSeq: 0,
     restLastTs: 0,
+    attrSeries: [],      // 进程归因序列（/api/v1/process-history）
+    attrKey: "process.cpu.util",
   };
   const BUF_CAP = 3600;
 
@@ -115,6 +117,9 @@
         state.lastSeq = msg.samples.length ? msg.samples[msg.samples.length - 1].seq : state.lastSeq;
         for (const s of msg.samples) pushSample(s);
         renderAll();
+      } else if (msg.type === "alert") {
+        // G.1 alert 帧：告警事件即时进告警条（不等 3s 轮询）
+        loadAlerts();
       }
     };
     ws.onclose = () => {
@@ -306,15 +311,179 @@
   async function loadProcs() {
     try {
       const res = await api("/api/v1/processes");
-      const rows = (res.processes || []).slice(0, 60).map((p) =>
+      const sortKey = ($("#proc-sort") || {}).value || "cpuPercent";
+      const val = (p) => sortKey === "ioTotal"
+        ? ((p.ioReadBytes || 0) + (p.ioWriteBytes || 0)) : (p[sortKey] || 0);
+      const list = (res.processes || []).slice().sort((a, b) => val(b) - val(a)).slice(0, 60);
+      const rows = list.map((p) =>
         `<tr><td class="num-col" style="text-align:left">${p.pid}</td>
          <td>${p.name}</td>
          <td class="num-col">${p.cpuPercent.toFixed(1)}</td>
          <td class="num-col">${fmtBytes(p.memRssBytes)}</td>
+         <td class="num-col">${p.memPssBytes ? fmtBytes(p.memPssBytes) : "—"}</td>
+         <td class="num-col">${p.threads || 0}</td>
+         <td class="num-col">${fmtBytes((p.ioReadBytes || 0) + (p.ioWriteBytes || 0))}</td>
          <td title="${(p.cmdline || "").replace(/"/g, "&quot;")}">${p.cmdline || ""}</td></tr>`);
       $("#proc-table tbody").innerHTML = rows.length ? rows.join("")
-        : `<tr><td colspan="5" class="empty">无进程数据</td></tr>`;
+        : `<tr><td colspan="8" class="empty">无进程数据</td></tr>`;
     } catch { /* 断连时保留旧表 */ }
+  }
+
+  // ── 告警（2.3 / L.3：分级 + 图标/文字 + 人话解释 + 静音） ──
+  const ALERT_META = {
+    critical: { ico: "▲", cls: "critical", label: "严重" },
+    warn: { ico: "⚠", cls: "warn", label: "警告" },
+    info: { ico: "ℹ", cls: "info", label: "提示" },
+  };
+  let alertCache = { active: [], recent: [] };
+  async function loadAlerts() {
+    try {
+      const res = await api("/api/v1/alerts");
+      if (res.enabled === false) {
+        $("#alert-summary").textContent = "告警引擎未启用";
+        return;
+      }
+      alertCache = res;
+      renderAlerts(res);
+    } catch { /* 断连保留旧值 */ }
+  }
+  function renderAlerts(res) {
+    const act = res.active || [];
+    const box = $("#alert-list");
+    const counts = { critical: 0, warn: 0, info: 0 };
+    for (const a of act) counts[a.level] = (counts[a.level] || 0) + 1;
+    $("#alert-summary").textContent = act.length
+      ? `活动 ${act.length} 条（严重 ${counts.critical} / 警告 ${counts.warn} / 提示 ${counts.info}）`
+      : "正常 · 无活动告警";
+    if (!act.length) {
+      box.innerHTML = `<div class="alert-item ok"><span class="icon">✓</span><span>正常 · 无活动告警</span></div>`;
+      return;
+    }
+    box.innerHTML = act.slice(0, 8).map((a) => {
+      const m = ALERT_META[a.level] || ALERT_META.info;
+      return `<div class="alert-item ${m.cls}">
+        <span class="icon">${m.ico}</span>
+        <span class="alert-body">
+          <span class="alert-head"><b>${m.label}</b> · ${a.metricKey} · ${a.value.toFixed(1)}${unitOf(a)}（阈值 ${a.threshold.toFixed(1)}${unitOf(a)}）${a.durationS ? " · 持续 " + a.durationS + "s" : ""}${a.muted ? " · 已静音" : ""}</span>
+          <span class="alert-msg">${a.message || ""}</span>
+        </span>
+        <button class="btn btn-xs" data-mute="${a.id}" title="静音该规则（2.3）">${a.muted ? "取消" : "静音"}</button>
+      </div>`;
+    }).join("");
+    box.querySelectorAll("[data-mute]").forEach((b) => b.addEventListener("click", () => {
+      const id = b.dataset.mute;
+      const cur = (alertCache.active || []).find((a) => a.id === id);
+      api("/api/v1/alerts?action=" + (cur && cur.muted ? "unmute" : "mute") + "&id=" + encodeURIComponent(id))
+        .then(loadAlerts);
+    }));
+  }
+  function unitOf(a) {
+    return a.unit === "percent" || a.unit === "percent_capacity" ? "%" : (a.unit ? " " + a.unit : "");
+  }
+
+  // ── 进程归因堆叠面积图（2.2 / §6.11：真实历史，非快照分带） ──
+  const DATA_VARS = ["--data-1", "--data-2", "--data-3", "--data-4", "--data-5", "--data-6", "--data-7", "--data-8"];
+  async function loadAttribution() {
+    const key = $("#attr-key").value;
+    const now = Date.now();
+    try {
+      const res = await api("/api/v1/process-history?key=" + encodeURIComponent(key)
+        + "&from=" + (now - state.rangeMs) + "&to=" + now + "&step=2000&limit=8");
+      state.attrSeries = res.series || [];
+      state.attrKey = key;
+      $("#attr-estimate").hidden = !res.estimate;
+      $("#attr-note").textContent = res.series && res.series.length
+        ? `Top ${res.series.length} 进程 · 真实历史 · step 2s`
+        : "该键暂无归因历史（等待采集）";
+      drawStacked();
+    } catch { /* 断连保留旧图 */ }
+  }
+  function drawStacked() {
+    const canvas = $("#chart-stack");
+    if (!canvas) return;
+    const series = state.attrSeries || [];
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = canvas.clientWidth || 900, H = 260;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, W, H);
+    const padL = 52, padB = 22, padT = 26, padR = 150;
+    // 统一时间轴（B.5）
+    let t0 = Infinity, t1 = -Infinity, maxStack = 0;
+    const cols = series.map((_, i) => cssv(DATA_VARS[i % DATA_VARS.length], "#33BBEE"));
+    for (const s of series) for (const p of s.points) { if (p.ts < t0) t0 = p.ts; if (p.ts > t1) t1 = p.ts; }
+    if (!isFinite(t0)) {
+      ctx.fillStyle = cssv("--text-disabled", "#525B6E");
+      ctx.fillText("暂无数据（等待采集或选其它归因键）", padL + 8, H / 2);
+      return;
+    }
+    // 逐时间桶堆叠
+    const buckets = new Map();
+    for (let i = 0; i < series.length; i++) {
+      for (const p of series[i].points) {
+        let b = buckets.get(p.ts);
+        if (!b) { b = new Array(series.length).fill(0); buckets.set(p.ts, b); }
+        b[i] = p.avg;
+      }
+    }
+    const sortedTs = Array.from(buckets.keys()).sort((a, b) => a - b);
+    for (const ts of sortedTs) {
+      let sum = 0;
+      for (const v of buckets.get(ts)) sum += v;
+      if (sum > maxStack) maxStack = sum;
+    }
+    if (maxStack <= 0) maxStack = 1;
+    const span = Math.max(t1 - t0, 1);
+    // 网格 + Y 轴
+    ctx.strokeStyle = cssv("--border-subtle", "#242C3D"); ctx.lineWidth = 1;
+    ctx.font = "12px ui-monospace, Menlo, Consolas, monospace";
+    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    const fmtY = (v) => v >= 1e9 ? (v / 1e9).toFixed(1) + "G" : v >= 1e6 ? (v / 1e6).toFixed(0) + "M" : v >= 1e3 ? (v / 1e3).toFixed(0) + "k" : v.toFixed(1);
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + (H - padT - padB) * i / 4;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      ctx.fillText(fmtY(maxStack * (1 - i / 4)), 4, y + 4);
+    }
+    // 堆叠面积（自下而上累积）：同一时间桶内按系列顺序累加，
+    // 第 i 条的底边 = 前 i-1 条之和的顶边（不是各自独立累积，否则画成斜带）。
+    const x = (ts) => padL + (W - padL - padR) * (ts - t0) / span;
+    const y = (v) => padT + (H - padT - padB) * (1 - v / maxStack);
+    for (let i = 0; i < series.length; i++) {
+      const top = [], bottom = [];
+      for (const ts of sortedTs) {
+        const v = buckets.get(ts)[i];
+        let base = 0;
+        for (let k = 0; k < i; k++) base += buckets.get(ts)[k];
+        bottom.push([x(ts), y(base)]);
+        top.push([x(ts), y(base + v)]);
+      }
+      ctx.fillStyle = cols[i];
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      top.forEach((p, k) => (k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+      for (let k = bottom.length - 1; k >= 0; k--) ctx.lineTo(bottom[k][0], bottom[k][1]);
+      ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = cols[i]; ctx.lineWidth = 1;
+      ctx.beginPath();
+      top.forEach((p, k) => (k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+      ctx.stroke();
+    }
+    // 图例：进程名 + 最新占比（2.2「显示占比」）
+    let lx = W - padR + 10, ly = padT;
+    ctx.font = "11px ui-monospace, Menlo, Consolas, monospace";
+    const total = series.reduce((s, x2) => s + x2.latest, 0) || 1;
+    for (let i = 0; i < series.length; i++) {
+      const s = series[i];
+      ctx.fillStyle = cols[i]; ctx.fillRect(lx, ly - 8, 9, 9);
+      ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+      const pct = (s.latest / total * 100).toFixed(1);
+      ctx.fillText(`${s.name || s.pid} ${fmtY(s.latest)} ${pct}%`, lx + 13, ly);
+      ly += 15;
+    }
+    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    ctx.fillText(state.attrKey || "", padL, H - 6);
   }
 
   // ── Agent 快照（L.3） ──
@@ -334,8 +503,11 @@
     b.classList.add("active");
     state.rangeMs = Number(b.dataset.range);
     renderAll();
+    loadAttribution(); // 归因图与曲线共用时间范围（B.5 统一时间轴）
   });
   $("#btn-bigscreen").addEventListener("click", () => document.body.classList.toggle("bigscreen"));
+  $("#attr-key").addEventListener("change", loadAttribution);
+  $("#proc-sort").addEventListener("change", loadProcs);
 
   // ── 主题：亮色为默认基线，暗色次优先（localStorage + 系统偏好初始化） ──
   const cssv = (n, fb) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || fb;
@@ -344,6 +516,7 @@
     localStorage.setItem("pulse_theme", t);
     $("#btn-theme").textContent = t === "light" ? "暗色" : "亮色";
     renderAll(); // 图表取色随主题刷新
+    drawStacked();
   }
   applyTheme(params.get("theme") || localStorage.getItem("pulse_theme") ||
     (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
@@ -374,6 +547,10 @@
   setInterval(loadMetricsREST, 1000);
   loadMetricsREST();
   seedHistory();
+  loadAlerts();
+  setInterval(loadAlerts, 3000);
+  loadAttribution();
+  setInterval(loadAttribution, 3000);
 
   // editor.js（M4）共享：缓冲区 / Token 取色 / REST / 字节格式化
   window.PP = { state, cssv, api, fmtBytes, getToken: () => token };

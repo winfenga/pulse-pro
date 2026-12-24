@@ -15,10 +15,20 @@ import (
 	"path/filepath"
 	"time"
 
+	"pulsepro/internal/alerts"
 	"pulsepro/internal/model"
 	"pulsepro/internal/provider"
 	"pulsepro/internal/server"
 )
+
+// dbgMain 压实等低频日志（-debug 打开）。
+func dbgMain(format string, v ...any) {
+	if debugFlag {
+		log.Printf(format, v...)
+	}
+}
+
+var debugFlag bool
 
 func main() {
 	addr := flag.String("addr", "0.0.0.0:8420", "监听地址（2.4：默认 0.0.0.0:8420）")
@@ -28,6 +38,10 @@ func main() {
 	nodeID := flag.String("node", "", "节点 ID（默认主机名）")
 	dataDir := flag.String("data", "", "数据目录（默认 ~/.local/share/pulse）")
 	debug := flag.Bool("debug", false, "WS 调试日志（帧/发送/ack，§6.1）")
+	debugFlag = *debug
+	historyOn := flag.Bool("history", true, "落盘时序库与自动降采样（M2 / 2.7；关闭则只用内存环）")
+	alertsFile := flag.String("alerts", "", "告警规则 JSON（数组；同 key+op+level 覆盖内置，其余追加，2.3）")
+	compactMin := flag.Int("compact-every", 5, "落盘库压实周期（分钟）")
 	flag.Parse()
 
 	if *nodeID == "" {
@@ -64,19 +78,53 @@ func main() {
 
 	store := model.NewStore()
 	hub := server.NewHub()
-	srv := server.New(prov, store, hub, *tok, *nodeID, *dataDir)
+	// M2：落盘时序库（NDJSON 分片 + 自动降采样）与告警引擎
+	var tdb *model.TDB
+	if *historyOn {
+		t, err := model.NewTDB(*dataDir)
+		if err != nil {
+			log.Printf("history db: %v（继续，仅用内存环）", err)
+		} else {
+			tdb = t
+		}
+	}
+	rules := alerts.DefaultRules()
+	if *alertsFile != "" {
+		extra, err := alerts.ParseRules(*alertsFile)
+		if err != nil {
+			log.Printf("alerts rules: %v", err)
+		} else {
+			rules = alerts.Merge(rules, extra)
+		}
+	}
+	engine := alerts.New(rules, *dataDir)
+	srv := server.New(prov, store, hub, *tok, *nodeID, *dataDir, tdb, engine)
 	server.SetDebug(*debug)
 
-	// 采集循环：Collect -> Store(发号) -> Hub 广播；进程表同拍更新。
+	// 采集循环：Collect + Processes + ProcessSamples -> Store(发号) -> Hub 广播。
+	// 顺序固定：ProcessSamples（linux 侧）依赖 Processes 的最近一次结果。
 	tick := func() {
 		samples, err := prov.Collect(ctx)
 		if err != nil {
 			log.Printf("collect: %v", err)
 		}
-		assigned := store.Push(samples)
-		hub.BroadcastSamples(assigned)
 		if procs, err := prov.Processes(ctx); err == nil {
 			store.SetProcesses(procs)
+		}
+		if ps, err := prov.ProcessSamples(ctx); err == nil {
+			samples = append(samples, ps...)
+		}
+		assigned := store.Push(samples)
+		hub.BroadcastSamples(assigned)
+		if tdb != nil {
+			tdb.Append(assigned)
+		}
+		if engine != nil {
+			if evs := engine.Evaluate(store); len(evs) > 0 {
+				// G.1 alert 帧：{type:"alert", alerts:[...]}（active/cleared 都走这条）
+				hub.Broadcast(map[string]any{"type": "alert", "ts": time.Now().UnixMilli(), "alerts": evs})
+				engine.Flush(*dataDir)
+			}
 		}
 	}
 	tick() // 先采一拍，Web 首屏即有数据
@@ -92,6 +140,22 @@ func main() {
 			}
 		}
 	}()
+	// 落盘库压实（M2：原始小时片 -> 5 分钟聚合片，并按保留期清理）
+	if tdb != nil {
+		go func() {
+			t := time.NewTicker(time.Duration(*compactMin) * time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					n, rm := tdb.Compact(time.Now())
+					dbgMain("history compact: agg=%d removed=%d", n, rm)
+				}
+			}
+		}()
+	}
 
 	httpSrv := &http.Server{Addr: *addr, Handler: srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second}

@@ -55,9 +55,15 @@ func (p *MockProvider) Capabilities() []model.CapabilityEntry {
 		{"power.gpu.0.watts", "W", true},
 		{"cooling.cpu.temp_c", "C", false}, {"cooling.fan1.rpm", "RPM", false},
 		{"gpu.0.util", "%", true}, {"gpu.0.vram.bytes", "bytes", true}, {"gpu.0.temp_c", "C", false},
+		{"gpu.0.vram.process", "bytes", true},
 		{"net.eth0.rx.bps", "bps", true}, {"net.eth0.tx.bps", "bps", true},
 		{"disk.sda.read.bps", "bps", true}, {"disk.sda.write.bps", "bps", true},
+		{"disk.sda.read.iops", "iops", true}, {"disk.sda.write.iops", "iops", true},
+		{"process.cpu.util", "%", true}, {"process.mem.rss", "bytes", true},
+		{"process.io.read.bps", "bps", true}, {"process.io.write.bps", "bps", true},
 		{"battery.capacity.percent_capacity", "percent_capacity", false},
+		{"battery.voltage.volts", "V", false}, {"battery.power.watts", "W", false},
+		{"battery.health.percent", "percent", false},
 		{"system.load1", "count", false}, {"system.uptime_s", "s", false},
 		{"system.process.count", "count", false}, {"psi.cpu.some", "%", false},
 	}
@@ -105,18 +111,48 @@ func (p *MockProvider) Collect(ctx context.Context) ([]model.Sample, error) {
 		model.F("psi.cpu.some", clamp(totalUtil*0.3, 0, 100), "%", "mock", ts, plat, node),
 	}
 
-	// 每进程能耗归因（E.5：两平台同口径估算，estimate=true 必须显式标注）
-	share := 0.0
+	// 每进程归因样本走 ProcessSamples()（main 的 tick 同拍调用），此处不重复发号。
+	return out, nil
+}
+
+// procSamples 每进程归因样本（M2 / 2.2 / §6.11）：CPU 占用、RSS、IO 速率、显存、能耗归因。
+// 能耗归因必须 estimate=true（E.5 两平台同口径）。
+func (p *MockProvider) procSamples(t float64, ts int64, plat, node string,
+	noise func(float64) float64, clamp func(float64, float64, float64) float64) []model.Sample {
+	out := []model.Sample{}
 	for _, pr := range p.procs {
+		a := &model.Attribution{ProcessID: pr.pid, ProcessName: pr.name}
+		cpu := clamp(pr.amp+8*math.Sin(t/9+pr.ph), 0, 100)
+		sm := model.F("process.cpu.util", cpu, "%", "mock", ts, plat, node)
+		sm.Attribution = a
+		out = append(out, sm)
+		sm = model.F("process.mem.rss", float64(pr.rss)+1e6*math.Sin(t/13+pr.ph), "bytes", "mock", ts, plat, node)
+		sm.Attribution = &model.Attribution{ProcessID: pr.pid, ProcessName: pr.name}
+		out = append(out, sm)
+		sm = model.F("process.io.read.bps", clamp(40e6+20e6*math.Sin(t/11+pr.ph)+noise(4e6), 0, 500e6), "bps", "mock", ts, plat, node)
+		sm.Attribution = &model.Attribution{ProcessID: pr.pid, ProcessName: pr.name}
+		out = append(out, sm)
+		sm = model.F("gpu.0.vram.process", float64(pr.pid%3+1)*700e6, "bytes", "mock", ts, plat, node)
+		sm.Attribution = &model.Attribution{ProcessID: pr.pid, ProcessName: pr.name, GPUIndex: ptrInt(0)}
+		out = append(out, sm)
 		w := clamp(pr.amp+6*math.Sin(t/9+pr.ph)+noise(2), 1, 60)
-		share += w
-		sm := model.F("power.process.estimate", w, "W", "mock", ts, plat, node)
+		sm = model.F("power.process.estimate", w, "W", "mock", ts, plat, node)
 		sm.Estimate = true
 		sm.Attribution = &model.Attribution{ProcessID: pr.pid, ProcessName: pr.name}
 		out = append(out, sm)
 	}
-	_ = share
-	return out, nil
+	return out
+}
+
+func ptrInt(v int) *int { return &v }
+
+// ProcessSamples 供 main 的 tick 单独取用（与 Collect 内的 procSamples 同源，避免重复发号）。
+func (p *MockProvider) ProcessSamples(ctx context.Context) ([]model.Sample, error) {
+	t := time.Since(p.t0).Seconds()
+	ts := time.Now().UnixMilli()
+	noise := func(a float64) float64 { return (p.rnd.Float64() - 0.5) * a }
+	clamp := func(v, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, v)) }
+	return p.procSamples(t, ts, "linux", p.cfg.NodeID, noise, clamp), nil
 }
 
 func (p *MockProvider) Processes(ctx context.Context) ([]model.ProcessInfo, error) {
@@ -126,11 +162,16 @@ func (p *MockProvider) Processes(ctx context.Context) ([]model.ProcessInfo, erro
 	for _, pr := range p.procs {
 		out = append(out, model.ProcessInfo{PID: pr.pid, Name: pr.name, PPID: 1,
 			CPUUtilPct: clamp(pr.amp+8*math.Sin(t/9+pr.ph), 0, 100), MemRSSBytes: pr.rss,
-			Cmdline: "/usr/bin/" + pr.name})
+			MemPSSBytes: int64(float64(pr.rss) * 0.92), // 合成 PSS（≈RSS×0.92）
+			Threads:     4 + pr.pid%37,
+			IOResBytes:  int64(t*3e6) + int64(pr.pid)*1e5,
+			IOWrBytes:   int64(t*1.2e6) + int64(pr.pid)*4e4,
+			Cmdline:     "/usr/bin/" + pr.name})
 	}
 	out = append(out,
 		model.ProcessInfo{PID: 1, Name: "systemd", PPID: 0, CPUUtilPct: 0.2, MemRSSBytes: 12 << 20},
 		model.ProcessInfo{PID: 2, Name: "kworker", PPID: 2, CPUUtilPct: 1.1, MemRSSBytes: 0},
-		model.ProcessInfo{PID: 3, Name: "pulsed", PPID: 1, CPUUtilPct: clamp(1.4+0.4*math.Sin(t/13), 0, 5), MemRSSBytes: 62 << 20})
+		model.ProcessInfo{PID: 3, Name: "pulsed", PPID: 1, CPUUtilPct: clamp(1.4+0.4*math.Sin(t/13), 0, 5), MemRSSBytes: 62 << 20,
+			MemPSSBytes: 58 << 20, Threads: 9, IOResBytes: int64(t * 2e5), IOWrBytes: int64(t * 8e4)})
 	return out, nil
 }

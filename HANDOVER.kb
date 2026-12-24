@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-24 17:50 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-24 18:15 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -20,6 +20,11 @@
 | 功耗/温度 KPI | ✅ CPU 与 GPU 分卡分曲线（用户口径 2026-12-24）：6 张 KPI 卡 + 功耗/温度双系列图 |
 | M4 面板编辑器 | ✅ `web/editor.js`：12 列吸附网格（拖拽移动 / 改 span 3/4/6/8/12）、组件库九类（B.6）、右属性面板、底栏 保存/导入/导出/切换布局；服务端 `GET /api/v1/layouts?name=` 取单布局全文；种子布局 game/server/bigscreen；存证 `docs/shot-verify-editor-{light,game}.png`（17:50） |
 | 里程碑 | M1 采集核心 ✅ · M3 Web+WS+鉴权 ✅ · M13 快照骨架 ✅ · 其余见 §8 |
+| **M2 采集补齐** | ✅ linux provider：GPU（libdrm `gpu_busy_percent`/`mem_info_vram_*` + `nvidia-smi` 兜底，含每进程显存）、NVMe（`/sys/class/nvme` 型号 + hwmon 温度 + diskstats IOPS）、电池 6 键（容量/电压/功率/剩余时间/健康度/状态）；WSL 下 GPU/NVMe 如实 `unsupported`（附录 D.3） |
+| **M2 每进程归因** | ✅ `ProcessInfo` 增 PSS/IO/线程；provider 新增 `ProcessSamples()`（`process.cpu.util`/`process.mem.rss`/`process.mem.pss`/`process.io.*`/`power.process.estimate`，均带 `attribution`）；`Store` 按 `metricKey|pid` 分环；`GET /api/v1/process-history`；前端全宽堆叠面积图（真实历史，图例带占比）→ §6.11 关闭 |
+| **M2 历史落盘** | ✅ `internal/model/tdb.go`：NDJSON 小时分片 + 10 分钟后压成 5 分钟聚合桶 + 保留期（raw 7 天 / agg 30 天）；`GET /api/v1/history-db`；`/api/v1/history` 环外区间自动回落并报 `source`/`warnings` → §6.5 关闭 |
+| **M2 告警** | ✅ `internal/alerts`：阈值 + 基线（均值+kσ）规则、`sustainedS` 持续、info/warn/critical、静音持久化、事件环与落盘、人话解释；`GET /api/v1/alerts`、WS `alert` 帧、agent 快照 `alerts`/`history` 段、前端告警条实时化（三级色 + 图标 + 文字 + 静音按钮） |
+| **§6.8 进程 CPU% 瞬态** | ✅ 关闭：改用「该进程两次采样的真实墙钟间隔」，不再借用被 `Collect` 改写的 `lastProcTime`；并夹到 `ncpu×100`。linux 实例实测 Top 进程 CPU% 0.0–0.1（无 >100 尖峰） |
 
 ---
 
@@ -62,6 +67,9 @@
 - 坑 8：`bash script.sh` 是非登录 shell，PATH 无 `/snap/bin` → 脚本里 chromium 写绝对路径 `/snap/bin/chromium`（`tools/shoot.sh` 已如此）
 - 坑 9：headless 截图不带 `theme=` 参数偶发竞态到暗 Token（顶栏按钮变黑块）→ 编辑器机位显式 `&theme=light`（shoot.sh 已锁）
 - 坑 10：pwsh→wsl 的**单引号**通道偶发静默无输出（两次复现）→ 验证命令走双引号 + `\&` 转义或脚本文件；双引号通道内再嵌 `\"` 会截断字符串
+- 坑 11：WSL 内 `date +%s%3N` 给的是**纳秒**（19 位）不是毫秒 → 脚本要毫秒一律 `python3 -c 'import time;print(int(time.time()*1000))'`（`tools/m2-db-debug.sh` 已如此）
+- 坑 12：headless 截图撞上前端主题切换的 `transition: background`（`.kpi-card`）→ 卡片半暗半亮 → 截图加 `--virtual-time-budget=9000`（`tools/shoot.sh` 已加）；坑 9 的 `&theme=light` 仍要保留
+- 坑 13：pwsh 双引号通道里嵌 `python3 -c '...f"{p[\"x\"]}"...'` 会被截断 → 复杂解析一律落成 `tools/*.py` / `*.sh` 再 `bash` 执行（`tools/m2-proc.py` 即为此）
 
 ---
 
@@ -73,10 +81,11 @@ pulse-pro/
 ├── README.md              ← 面向使用者的简介 + SRS 对照
 ├── go.mod                 ← module pulsepro, go 1.26, 零外部依赖（标准库含最小 RFC6455）
 ├── cmd/pulsed/main.go     ← 入口：flag、provider 选择、采集循环、启动横幅
-├── internal/model/        ← G.2 Sample/metricKey/能力清单 + store.go 时序环（3600 点/指标）
-├── internal/provider/     ← E.3 抽象：provider.go 接口 + linux.go + mock.go
-├── internal/server/       ← server.go（G.1 REST/agent）+ ws.go（RFC6455 + Hub）
-├── tools/                 ← ws_selftest.js：WS 订阅/退订/全订阅自检（零依赖，入参 `[port] [token]`）；shoot.sh：headless 截图存证（含编辑器机位）；reverify.sh：接手复验一键脚本（gofmt/vet/build + REST 端点 + 布局往返 + WS 自检）；m4-body.json：布局 POST 验收夹具
+├── internal/model/        ← G.2 Sample/metricKey/能力清单 + store.go 时序环（3600 点/指标；M2 起带 attribution 的样本另按 `metricKey|pid` 分归因环）+ tdb.go（**落盘时序库**：NDJSON 小时片 + 5min 聚合压实 + 保留期）
+├── internal/provider/     ← E.3 抽象：provider.go 接口（M2 起含 `ProcessSamples`）+ linux.go（/proc /sys hwmon powercap PSI + libdrm/nvidia-smi GPU + NVMe + 电池多键）+ mock.go
+├── internal/alerts/       ← **M2 告警引擎**：规则（阈值 / 基线 kσ）、持续判定、分级、静音、事件环与落盘、人话解释模板
+├── internal/server/       ← server.go（G.1 REST/agent + M2 `process-history` / `alerts` / `history-db`）+ ws.go（RFC6455 + Hub）
+├── tools/                 ← ws_selftest.js（WS 订阅自检，入参 `[port] [token]`）· ws_alert_check.js（WS `alert` 帧自检）· shoot.sh（headless 截图存证，含编辑器与 M2 机位）· reverify.sh（接手一键复验）· m2-smoke.sh / m2-smoke-linux.sh / m2-proc.py（M2 冒烟）· m2-db-check.sh / m2-db-debug.sh / m2-final-check.sh（落盘库与压实验证）· m2-alert-rules.json + m2-alerts-shot.sh + restart-m2.sh（告警演示实例 :8422 与存证）· m4-body.json（布局夹具）
 └── web/                   ← embed 前端：index.html / style.css / app.js / editor.js（M4 编辑器）/ layouts/（默认 + game/server/bigscreen 种子）
 ```
 
@@ -123,7 +132,8 @@ go build -o pulsed.exe ./cmd/pulsed
 ```
 
 flag 全集：`-addr`（默认 0.0.0.0:8420）、`-provider auto|linux|mock`、`-token`（默认随机并打印）、
-`-interval`（默认 1000ms）、`-node`、`-data`（默认 `~/.local/share/pulse`）、`-debug`（WS 帧调试日志，默认关）。
+`-interval`（默认 1000ms）、`-node`、`-data`（默认 `~/.local/share/pulse`）、`-debug`（WS 帧调试日志，默认关）、
+**M2**：`-history`（默认 true，关则只用内存环）、`-alerts <json>`（规则文件，同 key+op+level 覆盖内置、其余追加）、`-compact-every`（分钟，默认 5）。
 
 ### 4.4 验证命令（按序）
 
@@ -139,6 +149,15 @@ curl -s 'http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=game-layout.js
 curl -s -X POST 'http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=m4-test' -d @tools/m4-body.json
 curl -s -X DELETE 'http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=m4-test.json'
 node tools/ws_selftest.js 8420 demo1234   # WS 订阅/退订/全订阅自检（入参 port+token，见 §4.5）
+# M2 新端点
+curl -s 'http://127.0.0.1:8422/api/v1/alerts?token=demo1234'                       # 活动+最近+规则+stats
+curl -s -X POST 'http://127.0.0.1:8422/api/v1/alerts?token=demo1234&action=mute&id=<id>'
+curl -s 'http://127.0.0.1:8420/api/v1/process-history?token=demo1234&key=process.cpu.util&limit=8&step=2000'
+curl -s 'http://127.0.0.1:8420/api/v1/history-db?token=demo1234'                    # 落盘库统计
+NOW=$(python3 -c 'import time;print(int(time.time()*1000))')                        # 坑 11：别用 date +%s%3N
+curl -s "http://127.0.0.1:8420/api/v1/history-db?token=demo1234&key=cpu.total.util&from=$((NOW-7200000))&to=$NOW&step=60000"
+node tools/ws_alert_check.js 8422 demo1234 45000                                    # WS alert 帧自检
+bash tools/m2-final-check.sh                                                        # 压实 + alert 帧 + agg 查询一条龙
 ```
 
 浏览器：`http://localhost:8420/?token=demo1234`（Windows 侧直接开，localhostForwarding）。
@@ -148,6 +167,8 @@ node tools/ws_selftest.js 8420 demo1234   # WS 订阅/退订/全订阅自检（�
 - `tools/ws_selftest.js`：hello → subscribe(单键) 验证按订阅过滤 → unsubscribe 验证静默+`unsubscribed` ack → subscribe(空)=全订阅 → 打印 `WS_OK`/`WS_FAIL`。用法 `node tools/ws_selftest.js [port] [token]`（默认 8420 demo1234）。入参是**端口号**，不是 URL。
 - `tools/shoot.sh`：四张截图存证（mock/linux × 亮/暗）写 `docs/shot-verify-*.png`；前置=双实例已起；chromium 用绝对路径（坑 7/8）。
 - `tools/reverify.sh`：接手一键复验（gofmt / `go vet` / build / 8 个 REST 端点 / 布局 POST→GET→DELETE 往返 / :8421 能力清单 / `ws_selftest.js`），末行打印 `REVERIFY_DONE`。用法 `wsl -d Ubuntu -- bash <工程路径>/tools/reverify.sh`。注意布局回读的参数是 `name=rv-test.json`（文件名）；`data:` 前缀只用于页面 `?layout=data:<name>.json`。
+- `tools/ws_alert_check.js`：收 WS 帧验证 `hello` / `samples` / **`alert`**（G.1），末行 `WS_ALERT_OK` / `WS_ALERT_FAIL`。入参 `[port] [token] [waitMs]`。
+- `tools/m2-*.sh` + `tools/m2-proc.py`：M2 冒烟与验证（见 §3 tools 行）。`restart-m2.sh` 会重建二进制并起三实例（:8420 mock / :8421 linux / :8422 mock+告警规则）。
 
 ---
 
@@ -170,6 +191,15 @@ node tools/ws_selftest.js 8420 demo1234   # WS 订阅/退订/全订阅自检（�
 - 接手复验（2026-12-24 17:41，lead）：gofmt/vet/build 干净；双实例 healthz/metrics/processes/capabilities/agent snapshot/layouts/export 全通；`ws_selftest.js` WS_OK（单键过滤 3 帧 / unsubAck / 全订阅 22 键）；`shoot.sh` 四张 shot-verify 截图与 §0 口径一致（linux 功耗/温度=不可用、曲线区「暂无数据」占位、进程表 snapfuse 218.8% 即 §6.8 瞬态）
 - 接手复验 2（2026-12-24 17:53，lead）：`tools/reverify.sh` 全绿——gofmt 无输出、`go vet` 干净、`BUILD_OK`；mock :8420 的 healthz/metrics/processes/capabilities/agent snapshot/layouts/export/单布局 全 200；linux :8421 capabilities 200（`platform=linux`、`source=proc`）；布局 POST 200 → `?name=rv-test.json` GET 200（502 B）→ DELETE 200；`ws_selftest.js` `WS_OK`（单键 3 帧 / unsubAck true / 全订阅 22 键）。工作树干净，HEAD=c57f519
 - M4 验收（2026-12-24 17:48–17:50，lead）：编辑器渲染 overview-default 8 组件（值卡含「不可用」态、log_stream 行、stacked 占位标注 estimate=true、进程表）与 game-layout 7 组件（gauge 条式/热力/拓扑 ✓）；layouts 列表含 4 内嵌；`?name=` 全文 / POST / DELETE 往返通（夹具 `tools/m4-body.json`）；验收样例 L254「拖拽新增组合面板刷新后仍在」= POST 后 `?layout=data:m4-test.json` 可读回；headless 假象：进程表空 / 热力单桶 = 坑 6 定时器冻结，浏览器内 interval 重绘即有
+- **M2 验收（2026-12-24 18:00–18:15，lead）**：
+  - 编译：`gofmt -l` 无输出、`go vet ./...` 干净、`go build` 通过（全程 WSL）
+  - 采集：mock 能力清单新增 `gpu.0.*` / `gpu.0.vram.process` / `process.*` / `disk.*.iops` / `battery.*`（32 条全 supported）；linux 侧 GPU/NVMe 如实 `unsupported`，电池 6 键 `supported`（WSL2 内确有 power_supply），`process.mem.pss` = `partial`（smaps_rollup 需权限）
+  - 归因：`GET /api/v1/process-history` 返回 `availableKeys=[gpu.0.vram.process, power.process.estimate, process.cpu.util, process.io.read.bps, process.mem.rss]`，每 pid 一条带 `points` 的真实序列（linux 实例 24 点/24s；`estimate` 如实区分：CPU/RSS=false、能耗=true）
+  - §6.8：linux Top 进程 CPU% 0.0–0.1（修复前 snap 爆发期 218.8%）；PSS/线程/IO 列有值（pulsed PSS 19.4MB、snapd 线程 28）
+  - 落盘库：`raw-*.jsonl` 逐拍追加；`history-db` 查询 `source=raw`（60s 桶带 n）；`-compact-every 1` 下 10 分钟后生成 `agg-*.jsonl`（raw 1.7MB → 84KB），查询 `source=agg`；`/api/v1/history` 环外区间回落并报 `source`/`warnings`
+  - 告警：`:8422` 用 `tools/m2-alert-rules.json` 同时触发三级（critical `gpu.0.util` / warn `cpu.total.util` / info `memory.used.percent`），前端显示「活动 3 条（严重 1 / 警告 1 / 提示 1）」+ ▲/⚠/ℹ + 人话解释 + 静音按钮；`ws_alert_check.js` → `WS_ALERT_OK`（45s 内 3 个 alert 帧，含 `cleared`）
+  - 截图存证：`docs/shot-verify-m2-mock-light.png`（堆叠归因 + 多维进程表）、`shot-verify-m2-alerts-light.png`（三级告警条）、`shot-verify-m2-linux-light.png`；旧四张与编辑器机位已加 `--virtual-time-budget` 重拍（坑 12）
+  - 修过的 M2 bug（防复发）：① 堆叠图画成斜带 = 每条系列各自累积（应按时间桶跨系列累加底边）；② `TDB.Compact` 拿 `int64` 当 `time.Time` 比较；③ `Compact` 删当前写入片后句柄悬空 → 关句柄 + 清 `cur`；④ agg 重复压实产生同 ts 重复点 → 查询按 ts 去重；⑤ `renderMsg` 在 `cleared` 时沿用「超过阈值」措辞 → 加「已恢复 ·」前缀；⑥ `hub.Broadcast(evs)` 直接 marshal 数组丢了 `type` → 包 `{type:"alert",ts,alerts}`
 
 ---
 
@@ -178,15 +208,16 @@ node tools/ws_selftest.js 8420 demo1234   # WS 订阅/退订/全订阅自检（�
 1. ~~调试日志~~ ✅ 改 `dbg()` + `-debug` 开关（默认关；2026-12-24）
 2. ~~WS `unsubscribe` 语义~~ ✅ subscribe(空)=全订阅；unsubscribe=清键+取消全订阅并回 `unsubscribed` ack（2026-12-24）；自检 `tools/ws_selftest.js`
 3. 前端 KPI「整机功耗/最高温度」在 linux provider 下走「不可用」态（WSL 无 RAPL/hwmon）——**符合规范**，不是 bug
-4. 前端曲线只有 CPU 一张 + 进程表；堆叠归因图、历史回看 UI、面板编辑器未做（M2/M4）
-5. SQLite 降采样未做（当前内存环 3600 点）；mDNS/多机未做（M5）
+4. ~~前端曲线只有 CPU 一张 + 进程表；堆叠归因图、面板编辑器未做~~ ✅ M4 面板编辑器 + M2 归因堆叠图已做；**历史回看 UI 仍缺**（曲线只有实时窗口，没有「选时间段 + 从落盘库取」的界面，`/api/v1/history-db` 已就绪）
+5. ~~SQLite 降采样未做~~ ✅ `internal/model/tdb.go`（NDJSON + 5min 聚合压实）已替代 SQLite（go.mod 保持零外部依赖）；**mDNS/多机未做**（M5）
 6. Windows provider（PDH/ETW/WMI/D3DKMT/LHM）未做（M7）；pulse-run/pulse-tee 未做（M11）
 7. ~~浏览器截图验收~~ ✅ 已完成（§5，存证 docs/）
-8. linux 进程 CPU% 启动瞬态 >100（§5 末条）——M2 修节拍错配
+8. ~~linux 进程 CPU% 启动瞬态 >100~~ ✅ M2 已修（改用每进程真实间隔 + 夹到 ncpu×100）
 9. KPI 6 卡 vs SRS 4.10 的 4 卡：用户口径覆盖，差异已记录在 §1；M4 面板编辑器需支持 6 卡布局
 10. headless 截图时 `$D` 变量展开不可靠（pwsh here-string 通道）→ 截图命令一律写绝对路径
-11. stacked_area 的每进程历史堆叠待 M2 落库（现以进程快照分带并标注，不冒充历史）
+11. ~~stacked_area 的每进程历史堆叠待 M2 落库~~ ✅ 已按 `metricKey|pid` 分环 + `/api/v1/process-history` 真实历史；**编辑器里的 stacked 组件仍是快照分带**（editor.js 未接 process-history，接一下即可）
 12. 编辑器拖拽/改尺寸为 pointer events，headless 验不了 → 需浏览器手动验收一次；flair 特效层（F 附录）字段已预留、动效未做
+13. **M2 新增遗留**：① WSL2 内无 libdrm/nvidia-smi → GPU 全 `unsupported`，需在原生 Linux 或 Windows（M7）验；② 电池 `power.watts` / `health.percent` / `time_to_empty.s` 是推导值（已标 `estimate=true` 或 partial）；③ 落盘库无索引，`Query` 线性扫文件（当前量级 OK，7 天全量回看需加天级索引）；④ 告警基线规则需 ≥`minSamples` 样本，启动前 30s 内不触发（如实跳过，不猜阈值）；⑤ `process.io.*` 用 `/proc/pid/io` 的 rchar/wchar（含页缓存读），非块层真实 IO
 
 ---
 
@@ -200,7 +231,16 @@ wsl -d Ubuntu -- bash -lc "cd /mnt/c/Users/wfsyb/Documents/deepseek-harness/defa
 # headless 截图复现（WSL 内，四张存证）：
 wsl -d Ubuntu -- bash /mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro/tools/shoot.sh
 ```
-截图已存证（§0/§5）；下一大件是 M2（GPU/NVML、归因堆叠、SQLite、告警），见 §8。
+**M2 之后（推荐这条，一条命令起三实例 + 复验 + 存证）：**
+```bash
+P=/mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro
+wsl -d Ubuntu -- bash "$P/tools/restart-m2.sh"     # 重建 + 起 :8420 mock / :8421 linux / :8422 mock+告警规则
+wsl -d Ubuntu -- bash "$P/tools/reverify.sh"       # gofmt/vet/build + REST + 布局往返 + WS 自检
+wsl -d Ubuntu -- bash "$P/tools/m2-final-check.sh" # 压实 + WS alert 帧 + agg 查询
+wsl -d Ubuntu -- bash "$P/tools/shoot.sh"          # 全部截图存证（含 M2 机位）
+```
+浏览器：`http://localhost:8420/?token=demo1234`（归因堆叠 + 多维进程表）、`http://localhost:8422/?token=demo1234`（三级告警条演示）。
+下一大件是 M5（多机汇集 + mDNS + 只读分享）与 M7（Windows provider），见 §8。
 
 ---
 
@@ -209,7 +249,7 @@ wsl -d Ubuntu -- bash /mnt/c/Users/wfsyb/Documents/deepseek-harness/default-work
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M1 | 采集引擎（CPU/内存/磁盘/网络/温度/风扇/功耗）+ 进程树 | ✅ 核心（GUI 托盘未做） |
-| M2 | GPU/NVMe/电池 + 每进程归因堆叠 + 历史存储 + 告警 | ⬜ |
+| M2 | GPU/NVMe/电池 + 每进程归因堆叠 + 历史存储 + 告警 | ✅（GPU 在 WSL2 内如实 unsupported，待原生 Linux/Windows 复验；历史回看 UI 未做） |
 | M3 | Web 服务 + WS 推送 + 基础面板 + 鉴权 | ✅ |
 | M4 | 拖拽面板编辑器 + 组件库 + 多布局 + 主题 + 视觉全量 | ✅（editor.js 九类库 + 4 套布局 + 亮/暗；flair 特效层见 §6.12） |
 | M5 | 多机汇集 + mDNS + 只读分享 + 大屏 | ⬜（大屏模式开关已有） |

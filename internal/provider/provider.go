@@ -25,6 +25,10 @@ type Provider interface {
 	// Collect 取一次全量快照（subscribe 语义的批量形式）。
 	Collect(ctx context.Context) ([]model.Sample, error)
 	Processes(ctx context.Context) ([]model.ProcessInfo, error)
+	// ProcessSamples 每进程归因样本（M2 / 2.2）：metricKey 固定域 process.* 与 power.process.estimate，
+	// 每条必须带 Attribution.ProcessID/ProcessName，供按进程分环与堆叠面积图（§6.11）。
+	// 不可得时返回 nil（不补 0）。
+	ProcessSamples(ctx context.Context) ([]model.Sample, error)
 }
 
 // New 工厂：auto 在 Linux 且有 /proc 时用 linux，否则 mock。

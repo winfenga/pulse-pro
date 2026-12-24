@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"pulsepro/internal/alerts"
 	"pulsepro/internal/model"
 	"pulsepro/internal/provider"
 	"pulsepro/web"
@@ -31,10 +32,14 @@ type Server struct {
 	nodeID  string
 	caps    model.CapabilityReport
 	dataDir string
+	tdb     *model.TDB     // 落盘时序库（M2 / §6.5）；nil = 未开
+	engine  *alerts.Engine // 告警引擎（M2 / 2.3）；nil = 未开
 }
 
-func New(prov provider.Provider, store *model.Store, hub *Hub, token, nodeID, dataDir string) *Server {
-	s := &Server{prov: prov, store: store, hub: hub, token: token, nodeID: nodeID, dataDir: dataDir}
+func New(prov provider.Provider, store *model.Store, hub *Hub, token, nodeID, dataDir string,
+	tdb *model.TDB, engine *alerts.Engine) *Server {
+	s := &Server{prov: prov, store: store, hub: hub, token: token, nodeID: nodeID, dataDir: dataDir,
+		tdb: tdb, engine: engine}
 	s.caps = model.CapabilityReport{
 		Platform:      prov.Platform(),
 		NodeID:        nodeID,
@@ -86,6 +91,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/metrics", s.require(s.handleMetrics))
 	mux.HandleFunc("/api/v1/history", s.require(s.handleHistory))
 	mux.HandleFunc("/api/v1/processes", s.require(s.handleProcesses))
+	mux.HandleFunc("/api/v1/process-history", s.require(s.handleProcessHistory))
+	mux.HandleFunc("/api/v1/alerts", s.require(s.handleAlerts))
+	mux.HandleFunc("/api/v1/history-db", s.require(s.handleHistoryDB))
 	mux.HandleFunc("/api/v1/layouts", s.require(s.handleLayouts))
 	mux.HandleFunc("/api/v1/export", s.require(s.handleExport))
 	mux.HandleFunc("/api/v1/agent/snapshot", s.require(s.handleAgentSnapshot))
@@ -138,18 +146,119 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		to = now
 	}
 	series := map[string][]model.Point{}
+	src := map[string]string{}
+	warnings := []string{}
 	for _, k := range keys {
 		k = strings.TrimSpace(k)
 		if k != "" {
-			series[k] = s.store.History(k, from, to, step)
+			pts := s.store.History(k, from, to, step)
+			series[k] = pts
+			src[k] = "ring"
+			// M2（§6.5）：内存环只覆盖 ~1h，区间更早的部分回落落盘库（agg 5min 桶优先）
+			if len(pts) == 0 && s.tdb != nil {
+				dpts, dsrc, warn := s.tdb.Query(k, from, to, step)
+				if len(dpts) > 0 {
+					series[k], src[k] = dpts, dsrc
+				}
+				warnings = append(warnings, warn...)
+			}
 		}
 	}
-	writeJSON(w, 200, map[string]any{"status": "success", "from": from, "to": to, "step": step, "series": series})
+	writeJSON(w, 200, map[string]any{"status": "success", "from": from, "to": to, "step": step,
+		"series": series, "source": src, "warnings": warnings})
 }
 
 func (s *Server) handleProcesses(w http.ResponseWriter, r *http.Request) {
 	procs := s.store.Processes()
 	writeJSON(w, 200, map[string]any{"status": "success", "total": len(procs), "processes": procs})
+}
+
+// handleProcessHistory 每进程归因历史（2.2 堆叠面积图 / §6.11：真实历史，不用快照分带冒充）。
+// 参数：key（默认 process.cpu.util）、from/to/step、limit（Top N，按最新值）。
+func (s *Server) handleProcessHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	key := q.Get("key")
+	if key == "" {
+		key = "process.cpu.util"
+	}
+	now := time.Now().UnixMilli()
+	from, _ := strconv.ParseInt(q.Get("from"), 10, 64)
+	to, _ := strconv.ParseInt(q.Get("to"), 10, 64)
+	step, _ := strconv.ParseInt(q.Get("step"), 10, 64)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if from == 0 {
+		from = now - 300_000
+	}
+	if to == 0 {
+		to = now
+	}
+	if step <= 0 {
+		step = 1000
+	}
+	if limit <= 0 {
+		limit = 8
+	}
+	series := s.store.ProcHistory(key, from, to, step, limit)
+	writeJSON(w, 200, map[string]any{
+		"status": "success", "key": key, "from": from, "to": to, "step": step,
+		"availableKeys": s.store.ProcKeys(),
+		"series":        series,
+		"estimate":      len(series) > 0 && series[0].Estimate,
+	})
+}
+
+// handleAlerts 告警接口（2.3 / L.3 alerts）：GET 活动+最近+规则；POST ?action=mute|unmute&id=。
+func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request) {
+	if s.engine == nil {
+		writeJSON(w, 200, map[string]any{"status": "success", "enabled": false,
+			"active": []model.Alert{}, "recent": []model.Alert{}, "rules": []alerts.Rule{}})
+		return
+	}
+	switch r.Method {
+	case http.MethodPost:
+		q := r.URL.Query()
+		id := q.Get("id")
+		on := q.Get("action") != "unmute"
+		if id == "" {
+			writeJSON(w, 400, map[string]any{"status": "error", "error": "id required"})
+			return
+		}
+		s.engine.Mute(id, on)
+		writeJSON(w, 200, map[string]any{"status": "success", "id": id, "muted": on})
+	default:
+		writeJSON(w, 200, map[string]any{
+			"status": "success", "enabled": true,
+			"active": s.engine.Active(), "recent": s.engine.Recent(50),
+			"rules": s.engine.Rules(), "stats": s.engine.Stats(),
+		})
+	}
+}
+
+// handleHistoryDB 落盘时序库概览与查询（2.7 历史回看；环外区间由此取）。
+func (s *Server) handleHistoryDB(w http.ResponseWriter, r *http.Request) {
+	if s.tdb == nil {
+		writeJSON(w, 200, map[string]any{"status": "success", "enabled": false})
+		return
+	}
+	q := r.URL.Query()
+	key := strings.TrimSpace(q.Get("key"))
+	if key == "" {
+		writeJSON(w, 200, map[string]any{"status": "success", "enabled": true, "stats": s.tdb.Stats()})
+		return
+	}
+	now := time.Now().UnixMilli()
+	from, _ := strconv.ParseInt(q.Get("from"), 10, 64)
+	to, _ := strconv.ParseInt(q.Get("to"), 10, 64)
+	step, _ := strconv.ParseInt(q.Get("step"), 10, 64)
+	if from == 0 {
+		from = now - 86_400_000
+	}
+	if to == 0 {
+		to = now
+	}
+	pts, src, warn := s.tdb.Query(key, from, to, step)
+	writeJSON(w, 200, map[string]any{"status": "success", "key": key, "source": src,
+		"from": from, "to": to, "step": step, "points": pts, "warnings": warn, "stats": s.tdb.Stats()})
 }
 
 // handleLayouts：GET 列表（内嵌默认 + 数据目录）、POST 保存、DELETE 删除（G.1）。
@@ -294,6 +403,16 @@ func (s *Server) handleAgentSnapshot(w http.ResponseWriter, r *http.Request) {
 	if compact && len(capEntries) > maxItems {
 		capEntries = capEntries[:maxItems]
 	}
+	// 告警段（L.3 alerts：活动告警、分级、持续时间、静音状态、最近事件）
+	alertSec := map[string]any{"enabled": s.engine != nil}
+	if s.engine != nil {
+		alertSec["active"] = s.engine.Active()
+		alertSec["stats"] = s.engine.Stats()
+	}
+	histSec := map[string]any{"ringCapacity": 3600, "enabled": s.tdb != nil}
+	if s.tdb != nil {
+		histSec["db"] = s.tdb.Stats()
+	}
 	data := map[string]any{
 		"meta": map[string]any{
 			"schemaVersion": 1, "generatedAt": time.Now().UnixMilli(),
@@ -306,13 +425,17 @@ func (s *Server) handleAgentSnapshot(w http.ResponseWriter, r *http.Request) {
 		},
 		"metrics":   metrics,
 		"processes": map[string]any{"total": len(procs), "top": topProcs},
-		"alerts":    map[string]any{"count": 0},
+		"alerts":    alertSec,
 		"casts":     map[string]any{"count": 0},
+		"history":   histSec,
 		"layouts":   map[string]any{"embedded": true, "dir": s.dataDir},
 		"links": map[string]any{
-			"history":   "/api/v1/history",
-			"processes": "/api/v1/processes",
-			"export":    "/api/v1/export",
+			"history":        "/api/v1/history",
+			"historyDb":      "/api/v1/history-db",
+			"processes":      "/api/v1/processes",
+			"processHistory": "/api/v1/process-history",
+			"alerts":         "/api/v1/alerts",
+			"export":         "/api/v1/export",
 		},
 	}
 	writeJSON(w, 200, map[string]any{"status": "success", "data": data, "warnings": []string{}, "truncated": compact})
