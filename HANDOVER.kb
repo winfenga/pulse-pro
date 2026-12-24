@@ -39,6 +39,7 @@
 | **§6.13③ 落盘库索引** | ✅ 关闭：分片索引 `idx-<base>.json`（key→[min,max]），Query 先查索引、无该键/区间不交整片跳过；`TestTDBShardIndex` 过 |
 | **M7 Windows provider** | ✅（2026-12-24）WindowsProvider 全量：PDH 标量 / WMI 性能计数器流（每核/每进程/GPU 引擎/磁盘/网卡）/ D3DKMT 探针 / LHM Remote Web（CPU 封装功耗·温度·时钟、GPU util）/ NVML 兜底 / 电池 + powercfg 健康度；Windows 原生实例 :8450 验证；存证 `docs/shot-verify-m7-windows-{light,dark,editor-game}.png`；细节 §5-M7、坑 21–27 |
 | **§6 遗留清理** | ✅（2026-12-24 22:4x–23:05）pull per-node token + Ingest 同 nodeId 复用；TDB node 维度（多机历史落盘 + Query node 过滤 + 前端 node 下拉）；replay Processes 逐拍语义写明；#16④ 防火墙 Allow 往返重拍 Windows 截图；余项证据性关闭（§5 清理轮） |
+| **SRS 逐条核对** | ✅（2026-12-24 23:3x–23:5x）SRS 1359 行 vs 实现 + 三实例全量核对：报告 `docs/SRS-CHECK.md`；新修 N1（linux caps `cpu.coreN` 键带 /proc/stat 余数，`tools/srs-check.sh` 验证）；新记 N2–N19（第 5 章开销超标 linux ~95%/win 9.5%、flair 回写、B.7 页面、ARIA、WS 帧、agent 信封等） |
 
 ---
 
@@ -117,7 +118,7 @@ pulse-pro/
 ├── internal/alerts/       ← **M2 告警引擎**：规则（阈值 / 基线 kσ）、持续判定、分级、静音、事件环与落盘、人话解释模板
 ├── internal/cluster/     ← **M5 多机**：cluster.go（Aggregator：ingest 降采样 / pull 轮询 / push / Snapshot）+ mdns.go（stdlib mDNS 浏览与通告）
 ├── internal/server/       ← server.go（G.1 REST/agent + M2 `process-history`/`alerts`/`history-db` + M5 `ingest`/`nodes`/`auth` + M6 `sessions`/`sessions/replay`）+ ws.go（RFC6455 + Hub）
-├── tools/                 ← ws_selftest.js（WS 订阅自检，入参 `[port] [token]`）· ws_alert_check.js（WS `alert` 帧自检）· shoot.sh（headless 截图存证，含编辑器与 M2 机位）· reverify.sh（接手一键复验）· m2-smoke.sh / m2-smoke-linux.sh / m2-proc.py（M2 冒烟）· m2-db-check.sh / m2-db-debug.sh / m2-final-check.sh（落盘库与压实验证）· m2-alert-rules.json + m2-alerts-shot.sh + restart-m2.sh（告警演示实例 :8422 与存证）· m4-body.json（布局夹具）· **fx-shots.sh（FX-11/13/15/16/17 截图+DOM 断言）· fx1315-shot.sh（编辑器锚点机位补拍）· fx11-tall.sh / fx13-debug.sh / fx16-debug.sh / fx16-ts.sh / fx16-seq.sh（FX 排查）· edtest.sh（编辑器拖拽验收 §6.12）· m6-keep-check.sh / m6-keep-max.sh（会话保留期）· m6-docker-build.sh（镜像探测+构建+容器冒烟）**
+├── tools/                 ← ws_selftest.js（WS 订阅自检，入参 `[port] [token]`）· ws_alert_check.js（WS `alert` 帧自检）· shoot.sh（headless 截图存证，含编辑器与 M2 机位）· reverify.sh（接手一键复验）· m2-smoke.sh / m2-smoke-linux.sh / m2-proc.py（M2 冒烟）· m2-db-check.sh / m2-db-debug.sh / m2-final-check.sh（落盘库与压实验证）· m2-alert-rules.json + m2-alerts-shot.sh + restart-m2.sh（告警演示实例 :8422 与存证）· m4-body.json（布局夹具）· **fx-shots.sh（FX-11/13/15/16/17 截图+DOM 断言）· fx1315-shot.sh（编辑器锚点机位补拍）· fx11-tall.sh / fx13-debug.sh / fx16-debug.sh / fx16-ts.sh / fx16-seq.sh（FX 排查）· edtest.sh（编辑器拖拽验收 §6.12）· m6-keep-check.sh / m6-keep-max.sh（会话保留期）· m6-docker-build.sh（镜像探测+构建+容器冒烟）** · **srs-check.sh（SRS 核对辅助：WSL 三实例 top 窗口 CPU + linux caps/样本键核对）**
 ├── Dockerfile / Makefile / install.sh  ← **M6 打包发布**（多阶段镜像 / make 目标 / systemd 安装）
 └── web/                   ← embed 前端：index.html / style.css / app.js（含 **F 附录 FX 特效层**）/ editor.js（M4 编辑器 + M5 归因 stacked + FX-05 spring）/ layouts/（默认 + game/server/bigscreen 种子）
 ```
@@ -291,6 +292,13 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
   - #16④：禁 Block×2 + Allow 8450 → `m7-shots.sh`（改网关 IP）重拍 `shot-verify-m7-windows-{light,dark,editor-game}.png`（22:56-58；亮色图复核：CPU 功耗 12.1W / CPU 温度 48.3℃ LHM 实值、GPU 双卡不可用态、告警条 1 警告、真实进程归因堆叠）→ 防火墙还原
   - 修过的 bug（防复发）：① Ingest 里 `for _, s := range samples` 的 NodeID 只改副本 → 落盘前显式 `samples[i].NodeID = nodeID`；② Ingest 建键 nodeID 与 UpsertManual 的 nodeID@url 并存出重复条目 → 同 nodeId 复用；③ leaf `-peer-token` 默认 = 自身 token → hub 401 无 push 记录（脚本显式 `-peer-token hubtok`）；④ 坑 29（WSL /tmp 随 VM 重启清空）/ 坑 30（Block 优先于 Allow）
   - 未关：#12 真实鼠标手验（Edge 审批超时再复现；用户 23:2x 跳过，留以后）；#14② mDNS 权威应答（记录）；#15④ eBPF attach（待原生）；#16① ETW attach（M8+）；#16⑤ M8
+- **SRS 逐条核对轮（2026-12-24 23:31–23:5x，lead）**：用户指令「读原始需求文档，进行核对」
+  - 通读 `../PulsePro_SRS_extract.md` 1359 行（第 1–8 章 + 附录 A–L）逐条 vs 代码（带行号）+ 三运行实例（mock :8420 / linux :8421 / windows :8450）+ 既有截图；报告 **`docs/SRS-CHECK.md`**（结论速览 §0 / 逐条 §1 / 新发现 N1–N19 §2 / 里程碑归属 §3 / 证据索引 §4）
+  - **修 N1**：`linux.go:242` caps 键 `line[3:]` → `strings.Fields(line)[0][3:]`（样本路径 Collect 用 f[0] 本就正确；修后 caps=sample=16 干净键 `cpu.coreN.util`，srs-check.sh 验证）
+  - 实测（第 5 章）：mock 0.2%/44MB ✅；linux :8421 **~95% CPU（≈1 核）/189MB** ⚠；windows :8450 **9.5%/pulsed 1.7GB + 8×powershell（各 ~60MB）** ⚠ → M8 性能专项（N2）
+  - 能力清单实测：mock 32 键全 supported；linux 55 键（42/6/7）；windows 64 键（20/40/4）；G.4 默认布局与 SRS 样例逐字一致；B.1 Token 全命中
+  - 新记 N2–N19（报告 §2）：flair 回写（N3）、B.2 5+3+4 vs 8+4 + 侧栏折叠（N4）、LICENSE/卸载（N5）、WS capabilities/control_ack/error 帧（N7）、agent 信封 infos/nextCursor/seq + scope/fields/sinceSeq（N8）、B.7 单机详情/进程下钻/多机卡片侧滑（N9）、双轴/单位偏好/repeat（N10）、免打扰/通知/hook/Prometheus/PDF（N11）、拓扑悬停（N12）、虚拟滚动（N13）、ARIA/高对比（N14）、0.0.0.0 口径（N15）、mock platform=linux（N16）、2.1 长尾域（N17）、Sparkline/搜索/骨架屏（N18）、F.4 自动降级（N19）
+  - README「SRS 对照」表旧文案（M7 前）→ 本轮已更新（N6）
 
 ---
 
@@ -312,6 +320,7 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 14. **M5 遗留**：① ~~PollOnce 用汇总节点自己的 token~~ ✅ 清理轮修：`NodeEntry.Token` + `POST /api/v1/nodes` 带 `token` + `PollOnce` 按节点取 token（空回落本节点）；实测 `tools/s6-check.sh`：s6-leaf(leaftok) 取到值 / s6-bad(wrongtok) 如实 null；顺带修 Ingest 重复键（同 nodeId 复用已有条目，pull/mdns 不再旁路出第二条）；② mDNS 只做 browse + 通告（stdlib），无权威应答/查询记录——**记录保留**（stdlib 限制，够用不造假）；③ ~~落盘库无索引~~ ✅ M6 idx；④ ~~多机历史未与落盘库打通~~ ✅ 清理轮修：TDB 加 node 维度（rec.node + `SetSelfNode` + `Query(...,node)` + 压实保留 node），`Aggregator.SetTDB` 把对端样本落盘，前端历史回看加 node 下拉（本机/全部/单节点）；`TestTDBNodeFilter` 过；s6-check 实测 raw 含 pulse-hub 1196 + pulse-leaf 1150 记录、node=/pulse-leaf/* 三态过滤全对
 15. **M6 遗留**：① ~~FX 预留~~ ✅ 全做；② ~~Docker~~ ✅ 验过；③ ~~会话保留期~~ ✅；④ eBPF attach 类待原生 Linux/Windows（WSL2 CONFIG_BPF_LSM 限制，附录 D.3；M7 已有 `bpf_syscall_windows.go` 探针）——**记录保留**；⑤ ~~replay Processes 非逐拍对齐~~ ✅ 清理轮核对：原逻辑本就是「拍窗 (lastSim,now] 内最新 + ≤lastSim 回落」，逐拍语义已在 `replay.go` 注释写明（行为无变）
 16. **M7 遗留**：① ETW attach 类（kernel-session trace）未做（仅 logman 会话探测）——**保留，M8+ 评估**；② ~~D3DKMT perf 0xC0000017~~ ✅ 记录关闭（本机驱动无 ADAPTERPERFDATA，LHM 兜底如实 unsupported；M7 截图 GPU 功耗/温度=不可用态即此）；③ ~~LHM web server 启用靠菜单点击~~ ✅ 一键 `tools/lhm-web-enable.ps1` 实测 p1 200（或换 LHM ≥0.9.7）；④ ~~WSL→Windows :8450 不通~~ ✅ 清理轮修：禁 pulsed.exe Block×2 + 显式 Allow 8450（坑 30）→ `m7-shots.sh`（改网关 IP）重拍三张（22:56-58，LHM 12.1W/48.3℃ 实值）→ 防火墙还原（撤 Allow、Block 恢复）；⑤ M8（安装包/服务/托盘）未做
+17. **SRS 核对遗留（2026-12-24）**：见 `docs/SRS-CHECK.md` §2 N2–N19 + §3 归属 —— **M8**：开销专项（N2：linux ~95%/win 9.5% CPU、内存超标）/LICENSE+卸载（N5）/安装包·服务·托盘·分发（deb·rpm·AppImage·AUR、MSI·winget·Chocolatey·Scoop·便携 ZIP）；**M9**：embed 14 类 + B.7 页面（N9）+ repeat/双轴/单位偏好（N10）+ ARIA/高对比（N14）+ flair 回写（N3）+ WS 帧（N7）+ 拓扑悬停（N12）+ 虚拟滚动（N13）+ Sparkline/搜索（N18）+ F.4 降级（N19）+ Prometheus/PDF（N11）+ Flame Bar FX-18~26（附录 J）；**M11/M12**：cast + pulse top/why；**M13/M14**：agent 全套（N8、MCP、agent_token、审计、diagnostics）
 
 ---
 

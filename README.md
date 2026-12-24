@@ -1,7 +1,7 @@
 # Pulse Pro（硬件透视仪）
 
-按《PulsePro_软件需求规格说明书.docx》V1.0 实施的工程。当前覆盖 **M1（采集引擎）+ M3（Web/WS/鉴权）+ M4（面板编辑器）+ M2（归因堆叠 / 落盘时序库 / 告警 / GPU·NVMe·电池）+ M5（多机汇集 / mDNS / 只读分享 / 历史回看）+ M6（会话录制回放 / eBPF 探测 / 打包 / FX 特效层）** 与 **M13 快照骨架**。
-接手先读 **HANDOVER.kb**（状态、坑、复跑命令、遗留）。
+按《PulsePro_软件需求规格说明书.docx》V1.0 实施的工程。当前覆盖 **M1（采集引擎）+ M3（Web/WS/鉴权）+ M4（面板编辑器）+ M2（归因堆叠 / 落盘时序库 / 告警 / GPU·NVMe·电池）+ M5（多机汇集 / mDNS / 只读分享 / 历史回看）+ M6（会话录制回放 / eBPF 探测 / 打包 / FX 特效层）+ M7（Windows provider：PDH/WMI/D3DKMT/LHM）** 与 **M13 快照骨架**。
+接手先读 **HANDOVER.kb**（状态、坑、复跑命令、遗留）；SRS 逐条核对报告见 **docs/SRS-CHECK.md**（2026-12-24）。
 
 ## 目录
 
@@ -50,18 +50,18 @@ WSL2 内运行时 Windows 浏览器可直接访问 localhost（localhostForwardi
 | SRS | 状态 |
 |---|---|
 | G.2 Sample / metricKey / quality / seq | ✅ 已实现 |
-| E.3 Provider 接口（capabilities/start/collect/processes） | ✅ linux + mock；windows/replay 待 M2+ |
+| E.3 Provider 接口（capabilities/start/collect/processes） | ✅ linux + mock + windows（M7）+ replay（五实现齐） |
 | G.1 REST（capabilities/metrics/history/processes/layouts/export/agent） | ✅ |
 | G.1 REST（M2 追加：process-history / alerts / history-db） | ✅ |
 | G.1 REST（M5 追加：ingest / nodes / auth 只读分享） | ✅ |
 | G.1 REST（M6 追加：sessions / sessions/replay） | ✅ |
 | 2.7 / E.3 会话录制回放（ReplayProvider 五实现齐） | ✅ |
 | eBPF 下钻（附录 D.3 语义） | ✅ 探测 + tracefs 计数；attach 类待原生内核 |
-| F.3/F.4 FX 特效层（off/subtle/cinematic + overrides） | ✅（FX-11/13/15/16/17 预留） |
+| F.3/F.4 FX 特效层（off/subtle/cinematic + overrides） | ✅ FX-01~17 全做；flair 回写与 FX-18~26 Flame Bar（附录 J）待 M9 |
 | M6 打包（Docker / systemd / Makefile） | ✅ 就绪；镜像构建待有 docker 验 |
 | G.1 WS 帧（hello/subscribe/samples/ping-pong；重连计数） | ✅ |
 | G.1 WS `alert` 帧 | ✅（`tools/ws_alert_check.js` 自检） |
-| 2.4 Token 鉴权、三级权限 | ✅ Token；三级权限 M4 |
+| 2.4 Token 鉴权、三级权限 | ✅ Token + 只读分享（过期）；三级权限待 M8+（control 未做） |
 | L.2/L.3 Agent 一键快照（compact、Top N、links） | ✅ 骨架 |
 | 4 章/B.1-B.4 前端 Token、KPI 卡、表格、状态色 | ✅ 骨架 |
 | 4.7 响应式断点、大屏模式 | ✅ 基础 |
@@ -72,7 +72,7 @@ WSL2 内运行时 Windows 浏览器可直接访问 localhost（localhostForwardi
 | 2.3 告警（分级/持续/静音/基线/人话解释） | ✅ |
 | 2.7 本地时序存储 + 自动降采样（7/30 天） | ✅ `internal/model/tdb.go`（零依赖 NDJSON，替代 SQLite） |
 | 2.5/2.6 历史回看 UI、mDNS 多机、只读分享 | ✅（M5） |
-| F/J 特效层、H/I 多网页工作区、K pulse-run | M4+ |
+| F FX-01~17 ✅；J Flame Bar FX-18~26 待 M9；H/I 多网页工作区、K pulse-run | M9–M12 |
 
 ## 里程碑位置
 
@@ -82,4 +82,4 @@ WSL2 内运行时 Windows 浏览器可直接访问 localhost（localhostForwardi
 - **M2**：归因堆叠 + 落盘时序库 + 告警 + GPU/NVMe/电池 ✅
 - **M5**：多机汇集（push/pull/mDNS）+ 只读分享 + 历史回看 UI ✅
 - **M6**：会话录制回放 + eBPF 探测/tracefs 计数 + 打包 + FX 特效层 ✅
-- 下一步：M7（Windows provider）→ M8（安装包 / 服务 / 托盘）
+- M7 ✅（2026-12-24）→ 下一步：M8（安装包 / 服务 / 托盘 / 分发 / 开销专项）

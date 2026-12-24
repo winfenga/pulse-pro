@@ -239,7 +239,8 @@ func (p *LinuxProvider) buildCaps() []model.CapabilityEntry {
 	if b, err := os.ReadFile("/proc/stat"); err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
 			if strings.HasPrefix(line, "cpu") && len(line) > 4 && line[3] >= '0' && line[3] <= '9' {
-				add("cpu.core"+line[3:]+".util", model.Supported, 1000, false, false, "proc", "")
+				// 键取 f[0]（"cpuN"）的序号位；line[3:] 会把整行余数带进键名（SRS 核对发现）
+				add("cpu.core"+strings.Fields(line)[0][3:]+".util", model.Supported, 1000, false, false, "proc", "")
 			}
 		}
 	}
