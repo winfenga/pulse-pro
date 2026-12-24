@@ -97,6 +97,7 @@
 - 坑 25：LHM `/data.json` 是**树**（`{id,Text,Value(string 带单位),Min,Max,Type,Children}`），不是旧扁平分组；Value="49.4 °C" 需数值前缀解析（`lhm_windows.go` 的 `lhmNum`）
 - 坑 26：WinPS 5.1 UIA/PS 坑集：`-File` 脚本里 `TreeWalker::RawViewWalker` 静态属性回 null（交互命令里正常）；`$arr += $psobject` 报 op_Addition；双引号 `"$tag:"` 需 `${tag}:`；`for(){...} | Select` 需先存变量
 - 坑 27：DPI/前台：pwsh 5.1 是 DPI-unaware → `GetWindowRect`/`CopyFromScreen` 坐标是**逻辑空间**（本机 125%）；`SendMessage` 的 lParam 用接收窗客户坐标（同逻辑空间）；`PickerHost`（Windows 安全中心）topmost 常占 fg → 抢前台先最小化其他顶层窗再对 LHM min→restore
+- 坑 28：fg 被壳窗锁死链（M7 收尾实测）：`SearchHost` CoreWindow / `StartMenuExperienceHost` 开始菜单 / `PickerHost` 轮流 topmost 占 fg，min→restore 与 AttachThreadInput+SetForegroundWindow 都抢不动 → `ShowWindow(fg,0)` 直接隐藏壳窗再抢；**含中文注释的 ps1 必须存 UTF-8 BOM**——WinPS 5.1 无 BOM 按 GBK 读，中文尾字节会吞掉紧跟的 LF 使两行并成一行（C# here-string 编译错「return 无效」即此因）
 
 ---
 
@@ -276,7 +277,7 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
   - 代码：`internal/provider/pdh_windows.go`（PDH 标量绑定）、`wmi_windows.go`（CIM 30s 缓存 + powercfg batteryreport XML + logman ETW 探测）、`perfstream_windows.go`（WMI 性能流常驻 powershell）、`d3dkmt_windows.go`、`lhm_windows.go`（0.9.6 树解析）、`windows.go`（WindowsProvider 汇总 + Capabilities 每次重建）、`bpf_syscall_{linux,windows}.go`、`internal/cluster/mdns_sock_{linux,windows}.go`；`provider.go` auto 按 runtime.GOOS
   - Windows 实例：`pulsed.exe -addr 0.0.0.0:8450 -provider windows -token wintest -data ...\data-win`（**必须 0.0.0.0**；启动横幅 ~30s = WMI refresher 同步）；日志 `win-run.log|.err`
   - 验证键（实测）：`cpu.total.util`/`cpu.core0..15.util`/`disk.*`/`net.<iface>`/`gpu.0.util`+engine 分组+`gpu.0.vram.*`（wmi-perf）、`process.*`、`battery.*`、`power.process.estimate`、**`power.cpu.package`/`cooling.cpu.temp_c`/`cpu.total.clock_mhz`/`gpu.0.util.lhm`（lhm）**；GPU 温度/风扇/功耗与 D3DKMT perf 如实 unsupported/partial
-  - LHM 启用存证链：`tools/lhm-menu23/25/31.ps1`（清场抢前台 → Alt→Right×2→Enter 开 Options → EnumWindows+SendMessage 点 Remote Web Server → 子菜单 Run）；`tools/lhm-sensors2.ps1` 导出传感器树带父链
+  - LHM 启用存证链：`tools/lhm-menu23/25/31.ps1`（清场抢前台 → Alt→Right×2→Enter 开 Options → EnumWindows+SendMessage 点 Remote Web Server → 子菜单 Run）；**一键 `tools/lhm-web-enable.ps1`**（config parity False → 起 LHM → 清场+隐藏壳窗（坑 28）→ SendMessage 菜单键链、回退 keybd → 点 Remote Web Server→Run → probe；实测 21:4x `p1 http=200 len=52569`）；`tools/lhm-sensors2.ps1` 导出传感器树带父链
   - 截图存证：`docs/shot-verify-m7-windows-{light,dark,editor-game}.png`（21:15 重拍，亮色含 LHM 功耗 11.7W/温度 50.3℃、GPU 功耗不可用态）
   - 修过的 bug（防复发）：① `PdhGetFormattedCounterValueW` LazyProc panic（坑 21）；② PDH 数组 NO_DATA（坑 22）；③ LHM web server 不随 config 自启（坑 23）；④ Shell_SystemDim 吞输入（坑 24）；⑤ data.json 树/带单位 Value（坑 25）；⑥ GPU 温度误匹配 CPU 节点名（5700U 硬件节点含 "Radeon Graphics"）→ GPU 温度只认 `Radeon(TM) Graphics` 父链
   - 遗留见 §6.16；下一大件 M8（安装包/服务/托盘）
@@ -301,7 +302,7 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 13. **M2 新增遗留**：① WSL2 内无 libdrm/nvidia-smi → GPU 全 `unsupported`，需在原生 Linux 或 Windows（M7）验；② 电池 `power.watts` / `health.percent` / `time_to_empty.s` 是推导值（已标 `estimate=true` 或 partial）；③ 落盘库无索引，`Query` 线性扫文件（当前量级 OK，7 天全量回看需加天级索引）；④ 告警基线规则需 ≥`minSamples` 样本，启动前 30s 内不触发（如实跳过，不猜阈值）；⑤ `process.io.*` 用 `/proc/pid/io` 的 rchar/wchar（含页缓存读），非块层真实 IO
 14. **M5 遗留**：① `PollOnce` 用汇总节点自己的 token 拉对端——mdns/pull 节点 token 不同时 401 → 该节点指标为 null（如实；现三样全空跳过 Ingest，不造假 push 条目）；② mDNS 只做 browse + 通告（stdlib 实现），无权威应答/查询记录；③ 落盘库无索引同 #13③（M6 已加 idx）；④ 多机历史只有汇总节点侧的分钟桶（`Aggregator.Agg`，保留 3h），未与落盘库打通
 15. **M6 遗留**：① ~~FX-11/13/15/16/17 预留未做~~ ✅ 全做；~~FX-05 spring 需浏览器手验~~ ✅ edtest 验 spring=on（真实鼠标仍建议过一遍）；② ~~Docker 镜像未在 WSL 验~~ ✅ WSL docker.io + 镜像加速验过（坑 17/18）；③ ~~会话无保留期~~ ✅ `-session-keep-days`/`-session-max`；④ eBPF attach 类（tracepoint attach + ring buffer）待原生 Linux/Windows（WSL2 CONFIG_BPF_LSM 限制，附录 D.3）；⑤ replay provider 的 Processes 取「≤ 模拟时钟最近一份」，非逐拍精确对齐
-16. **M7 遗留**：① ETW attach 类（kernel-session trace）未做（仅 logman 会话探测）；② D3DKMT `OpenAdapterFromHdc` 成功但所有 perf 查询类型回 `0xC0000017`（本机驱动无 ADAPTERPERFDATA）→ GPU 温度/功耗/风扇指望 LHM，iGPU 无这些传感器时如实 unsupported；③ LHM web server 启用靠菜单点击（坑 23/24），无人值守机器需 `tools/lhm-menu31.ps1` 一键或换 LHM ≥0.9.7；④ WSL→Windows 连通加的 `~/.wslconfig`(mirrored) + 防火墙「PulsePro pulsed 8450」+ Hyper-V VM inbound/outbound Allow 规则保留中（用户可撤）；⑤ M8（安装包/服务/托盘）未做
+16. **M7 遗留**：① ETW attach 类（kernel-session trace）未做（仅 logman 会话探测）；② D3DKMT `OpenAdapterFromHdc` 成功但所有 perf 查询类型回 `0xC0000017`（本机驱动无 ADAPTERPERFDATA）→ GPU 温度/功耗/风扇指望 LHM，iGPU 无这些传感器时如实 unsupported；③ LHM web server 启用靠菜单点击（坑 23/24/28）→ 一键 `tools/lhm-web-enable.ps1`（或换 LHM ≥0.9.7 `--web-server`）；④ ~~WSL→Windows 连通三件套保留~~ ✅ 用户撤销（2026-12-24 21:2x）：`~/.wslconfig`(mirrored) 与防火墙「PulsePro pulsed 8450」已删（Hyper-V VM 规则无实体）；副作用：WSL→Windows :8450 不通（NAT 入口被 pulsed.exe 自带 inbound Block ×2 挡），重拍 Windows 截图需加回 Allow 或 chromium 在 Windows 侧跑；⑤ M8（安装包/服务/托盘）未做
 
 ---
 
