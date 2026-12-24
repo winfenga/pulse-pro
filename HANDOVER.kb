@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-24 17:39 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-24 17:41 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -15,7 +15,7 @@
 | pulsed 运行 | ✅ mock（:8420）与 linux（:8421）双实例验证过 |
 | REST（G.1 全部端点） | ✅ capabilities / metrics / history / processes / layouts / export / agent/snapshot |
 | WS 帧协议（G.1） | ✅ hello / subscribe / subscribed / samples（seq 递增、按订阅过滤）/ ping-pong |
-| 前端骨架（B.1 Token、KPI、曲线、进程表、能力清单、大屏模式） | ✅ 代码在 `web/`；截图存证 `docs/shot-overview-{mock,linux}.png` |
+| 前端骨架（B.1 Token、KPI、曲线、进程表、能力清单、大屏模式） | ✅ 代码在 `web/`；截图存证 `docs/shot-overview-{mock,linux}.png` + 复验 `docs/shot-verify-{mock,linux}-{light,dark}.png`（17:41） |
 | 主题 | ✅ 亮/暗切换（顶栏按钮 + `?theme=` + localStorage）；**亮色为默认基线，暗色次优先**（用户口径 2026-12-24）；截图 `docs/shot-overview-light.png` / `shot-overview-dark.png` |
 | 功耗/温度 KPI | ✅ CPU 与 GPU 分卡分曲线（用户口径 2026-12-24）：6 张 KPI 卡 + 功耗/温度双系列图 |
 | 里程碑 | M1 采集核心 ✅ · M3 Web+WS+鉴权 ✅ · M13 快照骨架 ✅ · 其余见 §8 |
@@ -57,6 +57,8 @@
 - 坑 4：**Windows Edge 159 headless 对 http URL 不产出截图**（about:blank 可以）→ 截图走 WSL 内 chromium（snap 159.0.8154）
 - 坑 5：WSL chromium 默认无中文字体 → 已装 `fonts-noto-cjk`
 - 坑 6：headless 页面定时器 ~1s 后冻结 → 前端加了 REST 轮询兜底 + `seedHistory()`（启动/断连时用服务端历史预填曲线）；WS 在 headless 下会主动 close，属环境行为非 bug
+- 坑 7：snap chromium 的 `/tmp` 是私有命名空间 → `--screenshot=/tmp/x.png` 落在 snap 自己的 tmpfs，宿主 `ls` 看不到；截图目标一律写 `/mnt/c/...` 绝对路径
+- 坑 8：`bash script.sh` 是非登录 shell，PATH 无 `/snap/bin` → 脚本里 chromium 写绝对路径 `/snap/bin/chromium`（`tools/shoot.sh` 已如此）
 
 ---
 
@@ -71,7 +73,7 @@ pulse-pro/
 ├── internal/model/        ← G.2 Sample/metricKey/能力清单 + store.go 时序环（3600 点/指标）
 ├── internal/provider/     ← E.3 抽象：provider.go 接口 + linux.go + mock.go
 ├── internal/server/       ← server.go（G.1 REST/agent）+ ws.go（RFC6455 + Hub）
-├── tools/                 ← ws_selftest.js：WS 订阅/退订/全订阅自检（零依赖）
+├── tools/                 ← ws_selftest.js：WS 订阅/退订/全订阅自检（零依赖，入参 `[port] [token]`）；shoot.sh：headless 截图存证脚本
 └── web/                   ← embed 前端：index.html / style.css / app.js / layouts/
 ```
 
@@ -130,16 +132,15 @@ curl -s 'http://127.0.0.1:8420/api/v1/capabilities?token=demo1234' | head -c 400
 curl -s 'http://127.0.0.1:8420/api/v1/agent/snapshot?token=demo1234&compact=1' | head -c 400
 curl -s 'http://127.0.0.1:8420/api/v1/layouts?token=demo1234'          # 内嵌 overview-default
 curl -s 'http://127.0.0.1:8420/api/v1/export?token=demo1234&format=csv&keys=cpu.total.util'
-node /tmp/wstest.js        # WS 握手+subscribe+收帧自检（脚本见 §4.5）
+node tools/ws_selftest.js 8420 demo1234   # WS 订阅/退订/全订阅自检（入参 port+token，见 §4.5）
 ```
 
 浏览器：`http://localhost:8420/?token=demo1234`（Windows 侧直接开，localhostForwarding）。
 
-### 4.5 WS 自检脚本 `/tmp/wstest.js`（WSL 内 node，零依赖）
+### 4.5 自检脚本（WSL 内 node，零依赖）
 
-裸 socket 做 RFC6455 握手 → 发掩码 subscribe 帧 → 打印 hello/subscribed/samples 帧 → `WS_OK` 退出。
-重建方法：`cat > /tmp/wstest.js <<'EOF' … EOF`（内容见 git 历史 / 重写即可，约 40 行）。
-**注意**：/tmp 在 WSL 重启后丢失；需要时从本节描述重写。
+- `tools/ws_selftest.js`：hello → subscribe(单键) 验证按订阅过滤 → unsubscribe 验证静默+`unsubscribed` ack → subscribe(空)=全订阅 → 打印 `WS_OK`/`WS_FAIL`。用法 `node tools/ws_selftest.js [port] [token]`（默认 8420 demo1234）。入参是**端口号**，不是 URL。
+- `tools/shoot.sh`：四张截图存证（mock/linux × 亮/暗）写 `docs/shot-verify-*.png`；前置=双实例已起；chromium 用绝对路径（坑 7/8）。
 
 ---
 
@@ -159,6 +160,7 @@ node /tmp/wstest.js        # WS 握手+subscribe+收帧自检（脚本见 §4.5�
   linux 实例功耗/温度卡「不可用」态正确、进程表为真实 WSL 进程；亮色（默认）与暗色（?theme=dark）各一张
 - 已知瞬态：linux 实例进程 CPU% 启动头几秒可 >100（snap 启动爆发 + lastProcTime/procPrev 节拍错配），数秒后收敛
 - §6 清理（2026-12-24）：调试日志改 `dbg()` + `-debug` 开关；unsubscribe 语义修复；`tools/ws_selftest.js` 在 mock 通过（单键过滤 / 静默+ack / 空 keys 全订阅）
+- 接手复验（2026-12-24 17:41，lead）：gofmt/vet/build 干净；双实例 healthz/metrics/processes/capabilities/agent snapshot/layouts/export 全通；`ws_selftest.js` WS_OK（单键过滤 3 帧 / unsubAck / 全订阅 22 键）；`shoot.sh` 四张 shot-verify 截图与 §0 口径一致（linux 功耗/温度=不可用、曲线区「暂无数据」占位、进程表 snapfuse 218.8% 即 §6.8 瞬态）
 
 ---
 
@@ -183,8 +185,8 @@ node /tmp/wstest.js        # WS 握手+subscribe+收帧自检（脚本见 §4.5�
 # 起双实例（mock 全域 / linux 真采）
 wsl -d Ubuntu -- bash -lc "cd /mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro && go build -o /tmp/pulsed ./cmd/pulsed && (nohup /tmp/pulsed -addr 0.0.0.0:8420 -provider mock -token demo1234 &) && (nohup /tmp/pulsed -addr 0.0.0.0:8421 -provider linux -token wsltest &)"
 # Windows 浏览器打开 http://localhost:8420/?token=demo1234 与 :8421/?token=wsltest
-# headless 截图复现（WSL 内）：
-chromium --headless=new --no-sandbox --disable-gpu --hide-scrollbars --window-size=1600,1000 --timeout=7000 --screenshot=/tmp/s.png 'http://127.0.0.1:8420/?token=demo1234'
+# headless 截图复现（WSL 内，四张存证）：
+wsl -d Ubuntu -- bash /mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro/tools/shoot.sh
 ```
 截图已存证（§0/§5）；下一大件是 M2（GPU/NVML、归因堆叠、SQLite、告警），见 §8。
 
