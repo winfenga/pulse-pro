@@ -1,0 +1,47 @@
+// Package provider 采集层抽象（SRS 附录 E.3 / D.4）。
+// 五种实现：linux_native、windows_native、wsl（尽力而为）、mock（合成）、replay（回放，M2 起）。
+// 约束：不得用估算值冒充精确读数（estimate 如实标注）；不得把 unavailable 编码为 0；不得吞掉普通错误。
+package provider
+
+import (
+	"context"
+	"os"
+
+	"pulsepro/internal/model"
+)
+
+type Config struct {
+	NodeID     string
+	IntervalMs int
+}
+
+// Provider 是所有平台实现的统一签名（G.3 的语言无关契约的 Go 表达）。
+type Provider interface {
+	Name() string // linux / windows / wsl / mock / replay
+	Platform() string
+	Capabilities() []model.CapabilityEntry
+	Start(ctx context.Context) error
+	Stop() error
+	// Collect 取一次全量快照（subscribe 语义的批量形式）。
+	Collect(ctx context.Context) ([]model.Sample, error)
+	Processes(ctx context.Context) ([]model.ProcessInfo, error)
+}
+
+// New 工厂：auto 在 Linux 且有 /proc 时用 linux，否则 mock。
+func New(name string, cfg Config) (Provider, error) {
+	if name == "" || name == "auto" {
+		if _, err := os.Stat("/proc/stat"); err == nil {
+			name = "linux"
+		} else {
+			name = "mock"
+		}
+	}
+	switch name {
+	case "linux":
+		return NewLinuxProvider(cfg), nil
+	case "mock":
+		return NewMockProvider(cfg), nil
+	default:
+		panic("provider: unknown name " + name) // windows/replay 在后续里程碑补齐
+	}
+}
