@@ -30,7 +30,8 @@ done
 
 echo "== layouts POST/DELETE roundtrip =="
 curl -s -o /dev/null -w 'POST %{http_code}\n' -X POST "http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=rv-test" -d @"$D/tools/m4-body.json" -m 5
-curl -s -o /tmp/rv2.out -w 'GET %{http_code} bytes=%{size_download}\n' "http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=data%3Arv-test.json" -m 5
+# 回读用文件名（data: 前缀只用于页面 ?layout=data:<name>.json）
+curl -s -o /tmp/rv2.out -w 'GET %{http_code} bytes=%{size_download}\n' "http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=rv-test.json" -m 5
 curl -s -o /dev/null -w 'DEL %{http_code}\n' -X DELETE "http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=rv-test.json" -m 5
 
 echo "== linux provider (:8421) =="
