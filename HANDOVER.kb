@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-24 18:57 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-24 19:45 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -256,7 +256,14 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
   - Docker：`m6-docker-build.sh` 探测镜像 → build 17 步成功 → 容器 :8440 healthz seq 递增 / caps linux / `id`=pulse uid1000 / 镜像 7.2MB；`ENV HOME=/data` 后数据目录落 `/data/.local/share/pulse`（坑 18）
   - FX-11/13/15/16/17：`fx-shots.sh` DOM 断言 FX11/FX16/FX17/FX13/FX13-motion 全 OK + 截图 `docs/shot-verify-fx{11,13,15,16,17}-*.png`（涟漪四圈在曲线末点 + FX-10 辉光同框；拓扑 8 子域 + 光点；热力 48 桶；大屏 48px 翻页态；屏保平移 translate3d）
   - 编辑器手验：`edtest.sh` → `move col 1->3 row 1->1 | resize span 3->6 rowSpan->2 | spring=on | saved=data:game-layout.json v2`；服务端回读 colStart 3/colSpan 6/rowSpan 2 v2；清 data 副本回种子 v1
-  - 修过的 bug（防复发）：① FX-13 机位误选 game-layout（无 topology）→ bigscreen（坑 19）；② 涟漪/翻页 forwards 末态透明 + headless 时间线竞态 → fxdemo 静态保持（坑 16）；③ FX-02 进场 headless 卡 opacity 0 → `.fx-hold`；④ edtest `colSpan0` 笔误；⑤ pwsh 嵌套坑再现（坑 20）
+   - 修过的 bug（防复发）：① FX-13 机位误选 game-layout（无 topology）→ bigscreen（坑 19）；② 涟漪/翻页 forwards 末态透明 + headless 时间线竞态 → fxdemo 静态保持（坑 16）；③ FX-02 进场 headless 卡 opacity 0 → `.fx-hold`；④ edtest `colSpan0` 笔误；⑤ pwsh 嵌套坑再现（坑 20）
+- **接手复验 4（2026-12-24 19:41–19:45，lead）**：新一轮接手（工作树干净，HEAD=`00b29d9`，分支 main）
+  - 静态与单测：`gofmt -l` 无输出、`go vet ./...` 干净、`go build` 通过（`BUILD_OK`）、`go test ./...` ok（仅 `internal/model` 有测试）
+  - 端点：`reverify.sh` 全 200 —— REST 8 端点 + `process-history`(46.9 KB)/`history`/`nodes`/`auth`/`ingest` POST + M6 `sessions` 列表/回放/删除 + `ebpf.*` 三键 supported + 布局 POST→GET(502 B)→DELETE 往返；linux :8421 `capabilities` 200（`platform=linux`/`source=proc`）
+  - WS：`ws_selftest.js` → `{"ok":true,"hello":true,"unsubAck":true}` + 单键过滤 3 帧 + 全订阅 26 键 → `WS_OK`
+  - 截图复现：`tools/shoot.sh` 重拍全部 `docs/shot-verify-*`（19:41）；口径核对一致 —— mock :8420 六卡全有值（CPU 功耗 52.4 W / GPU 功耗 10.9 W / CPU 温度 53.0 ℃ / GPU 温度 43.1 ℃）+ 双系列功耗/温度图 + 归因堆叠图例带真实历史；linux :8421 功耗/温度四卡「不可用」态 + 曲线「暂无数据」占位 + 告警条三级色（本机 :8421 触发 info 基线告警「CPU 占用 23.9% 偏离本机基线(>均值+3σ) 持续 4s」）
+  - 未新增遗留：§6 清单与 §0 状态一致；坑 1–20 全部仍有效（本轮未撞新坑）
+  - 下一大件：M7（Windows provider：PDH/ETW/WMI/D3DKMT/LHM）与 M8（安装包/服务/托盘），见 §8
 
 ---
 
