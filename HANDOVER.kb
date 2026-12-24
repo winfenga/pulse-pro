@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-24 23:05 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-24 23:30 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -290,7 +290,7 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
   - 验证：`gofmt`/`go vet`/`go build`/`go test`（含新 `TestTDBNodeFilter`）全绿；`s6-check.sh`：raw 落盘 node 分布 pulse-hub 1196 + pulse-leaf 1150、node=pulse-leaf raw 25 点、node=（本机）26 点、node=* 26 桶；s6-leaf(leaftok) cpuUtil 8.68 / s6-bad(wrongtok) null（如实）
   - #16④：禁 Block×2 + Allow 8450 → `m7-shots.sh`（改网关 IP）重拍 `shot-verify-m7-windows-{light,dark,editor-game}.png`（22:56-58；亮色图复核：CPU 功耗 12.1W / CPU 温度 48.3℃ LHM 实值、GPU 双卡不可用态、告警条 1 警告、真实进程归因堆叠）→ 防火墙还原
   - 修过的 bug（防复发）：① Ingest 里 `for _, s := range samples` 的 NodeID 只改副本 → 落盘前显式 `samples[i].NodeID = nodeID`；② Ingest 建键 nodeID 与 UpsertManual 的 nodeID@url 并存出重复条目 → 同 nodeId 复用；③ leaf `-peer-token` 默认 = 自身 token → hub 401 无 push 记录（脚本显式 `-peer-token hubtok`）；④ 坑 29（WSL /tmp 随 VM 重启清空）/ 坑 30（Block 优先于 Allow）
-  - 未关：#12 真实鼠标手验（Edge 审批超时再复现，待用户）；#14② mDNS 权威应答（记录）；#15④ eBPF attach（待原生）；#16① ETW attach（M8+）；#16⑤ M8
+  - 未关：#12 真实鼠标手验（Edge 审批超时再复现；用户 23:2x 跳过，留以后）；#14② mDNS 权威应答（记录）；#15④ eBPF attach（待原生）；#16① ETW attach（M8+）；#16⑤ M8
 
 ---
 
@@ -307,7 +307,7 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 9. ~~KPI 6 卡 vs SRS 4.10 的 4 卡~~ ✅ 用户口径覆盖已记录 §1；编辑器六卡已验（M4 验收 + `shot-verify-editor-*.png`）
 10. headless 截图时 `$D` 变量展开不可靠（pwsh here-string 通道）→ 截图命令一律写绝对路径（环境事实，保留）
 11. ~~stacked_area 的每进程历史堆叠待 M2 落库~~ ✅ 已按 `metricKey|pid` 分环 + `/api/v1/process-history` 真实历史；~~编辑器里的 stacked 组件仍是快照分带~~ ✅ M5 已接 process-history
-12. ~~编辑器拖拽/改尺寸为 pointer events，headless 验不了~~ ✅ `?edtest=1` 合成 PointerEvent 验过（移动吸附 / span 吸附 / spring / 保存落盘）；**真实鼠标手验仍建议浏览器过一遍**——Edge 审批超时又复现一次（清理轮 22:5x `APP_ACCESS_TIMED_OUT`），待用户批 Edge 访问或亲手拖一遍；~~flair 特效层动效未做~~ ✅ FX-01~17 全做（§0）
+12. ~~编辑器拖拽/改尺寸为 pointer events，headless 验不了~~ ✅ `?edtest=1` 合成 PointerEvent 验过（移动吸附 / span 吸附 / spring / 保存落盘）；**真实鼠标手验仍建议浏览器过一遍**——Edge 审批超时又复现一次（清理轮 22:5x `APP_ACCESS_TIMED_OUT`）；用户 23:2x 决定跳过，留以后（edtest 合成事件已验）；~~flair 特效层动效未做~~ ✅ FX-01~17 全做（§0）
 13. **M2 新增遗留**：① ~~WSL2 内无 libdrm/nvidia-smi → GPU 全 unsupported~~ ✅ M7 Windows 复验（`gpu.0.util` wmi-perf + engine 分组 + LHM util；存证 §5-M7）；② ~~电池推导值~~ ✅ 口径符合（`estimate=true`/partial 如实，G.2）；③ ~~落盘库无索引~~ ✅ M6 idx（`TestTDBShardIndex`）；④ ~~告警基线 minSamples~~ ✅ 口径符合（启动前如实跳过不猜阈值）；⑤ ~~rchar/wchar 语义~~ ✅ 记录（能力清单 note 写明「/proc/pid/io rchar 差分」，含页缓存读如实）
 14. **M5 遗留**：① ~~PollOnce 用汇总节点自己的 token~~ ✅ 清理轮修：`NodeEntry.Token` + `POST /api/v1/nodes` 带 `token` + `PollOnce` 按节点取 token（空回落本节点）；实测 `tools/s6-check.sh`：s6-leaf(leaftok) 取到值 / s6-bad(wrongtok) 如实 null；顺带修 Ingest 重复键（同 nodeId 复用已有条目，pull/mdns 不再旁路出第二条）；② mDNS 只做 browse + 通告（stdlib），无权威应答/查询记录——**记录保留**（stdlib 限制，够用不造假）；③ ~~落盘库无索引~~ ✅ M6 idx；④ ~~多机历史未与落盘库打通~~ ✅ 清理轮修：TDB 加 node 维度（rec.node + `SetSelfNode` + `Query(...,node)` + 压实保留 node），`Aggregator.SetTDB` 把对端样本落盘，前端历史回看加 node 下拉（本机/全部/单节点）；`TestTDBNodeFilter` 过；s6-check 实测 raw 含 pulse-hub 1196 + pulse-leaf 1150 记录、node=/pulse-leaf/* 三态过滤全对
 15. **M6 遗留**：① ~~FX 预留~~ ✅ 全做；② ~~Docker~~ ✅ 验过；③ ~~会话保留期~~ ✅；④ eBPF attach 类待原生 Linux/Windows（WSL2 CONFIG_BPF_LSM 限制，附录 D.3；M7 已有 `bpf_syscall_windows.go` 探针）——**记录保留**；⑤ ~~replay Processes 非逐拍对齐~~ ✅ 清理轮核对：原逻辑本就是「拍窗 (lastSim,now] 内最新 + ≤lastSim 回落」，逐拍语义已在 `replay.go` 注释写明（行为无变）
