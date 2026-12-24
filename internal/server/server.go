@@ -1,0 +1,405 @@
+// Package server：HTTP + WebSocket 服务（SRS 2.4 / 附录 G.1）。
+// 端点与帧类型按 G.1；Sample/metricKey 按 G.2；agent 快照按 L.2/L.3。
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"pulsepro/internal/model"
+	"pulsepro/internal/provider"
+	"pulsepro/web"
+)
+
+type Server struct {
+	prov    provider.Provider
+	store   *model.Store
+	hub     *Hub
+	token   string
+	nodeID  string
+	caps    model.CapabilityReport
+	dataDir string
+}
+
+func New(prov provider.Provider, store *model.Store, hub *Hub, token, nodeID, dataDir string) *Server {
+	s := &Server{prov: prov, store: store, hub: hub, token: token, nodeID: nodeID, dataDir: dataDir}
+	s.caps = model.CapabilityReport{
+		Platform:      prov.Platform(),
+		NodeID:        nodeID,
+		KernelOrBuild: kernelOrBuild(),
+		GeneratedAt:   time.Now().UnixMilli(),
+		Entries:       prov.Capabilities(),
+	}
+	return s
+}
+
+func kernelOrBuild() string {
+	if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+		return strings.TrimSpace(string(b))
+	}
+	return runtime.GOOS + "/" + runtime.GOARCH
+}
+
+func (s *Server) authed(r *http.Request) bool {
+	t := r.URL.Query().Get("token")
+	if t == "" {
+		t = r.Header.Get("X-Pulse-Token")
+	}
+	return t == s.token
+}
+
+func (s *Server) require(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.authed(r) {
+			writeJSON(w, 401, map[string]any{"status": "error", "error": "unauthorized", "errorType": "auth"})
+			return
+		}
+		next(w, r)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", http.FileServerFS(web.FS()))
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"status": "ok", "seq": s.store.Seq()})
+	})
+	mux.HandleFunc("/api/v1/capabilities", s.require(s.handleCapabilities))
+	mux.HandleFunc("/api/v1/metrics", s.require(s.handleMetrics))
+	mux.HandleFunc("/api/v1/history", s.require(s.handleHistory))
+	mux.HandleFunc("/api/v1/processes", s.require(s.handleProcesses))
+	mux.HandleFunc("/api/v1/layouts", s.require(s.handleLayouts))
+	mux.HandleFunc("/api/v1/export", s.require(s.handleExport))
+	mux.HandleFunc("/api/v1/agent/snapshot", s.require(s.handleAgentSnapshot))
+	mux.HandleFunc("/ws/v1/stream", s.handleWS)
+	return mux
+}
+
+// CapabilitiesSummary 启动横幅用（5 章：能力可查，缺失标「不可用」）。
+func (s *Server) CapabilitiesSummary() (out struct {
+	Kernel                          string
+	Supported, Partial, Unsupported int
+}) {
+	out.Kernel = s.caps.KernelOrBuild
+	for _, e := range s.caps.Entries {
+		switch e.Support {
+		case model.Supported:
+			out.Supported++
+		case model.Partial:
+			out.Partial++
+		default:
+			out.Unsupported++
+		}
+	}
+	return
+}
+
+func (s *Server) handleCapabilities(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, s.caps)
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	var keys []string
+	if k := r.URL.Query().Get("keys"); k != "" {
+		keys = strings.Split(k, ",")
+	}
+	writeJSON(w, 200, map[string]any{"status": "success", "ts": time.Now().UnixMilli(), "samples": s.store.Latest(keys)})
+}
+
+func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	keys := strings.Split(q.Get("keys"), ",")
+	now := time.Now().UnixMilli()
+	from, _ := strconv.ParseInt(q.Get("from"), 10, 64)
+	to, _ := strconv.ParseInt(q.Get("to"), 10, 64)
+	step, _ := strconv.ParseInt(q.Get("step"), 10, 64)
+	if from == 0 {
+		from = now - 3600_000
+	}
+	if to == 0 {
+		to = now
+	}
+	series := map[string][]model.Point{}
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k != "" {
+			series[k] = s.store.History(k, from, to, step)
+		}
+	}
+	writeJSON(w, 200, map[string]any{"status": "success", "from": from, "to": to, "step": step, "series": series})
+}
+
+func (s *Server) handleProcesses(w http.ResponseWriter, r *http.Request) {
+	procs := s.store.Processes()
+	writeJSON(w, 200, map[string]any{"status": "success", "total": len(procs), "processes": procs})
+}
+
+// handleLayouts：GET 列表（内嵌默认 + 数据目录）、POST 保存、DELETE 删除（G.1）。
+func (s *Server) handleLayouts(w http.ResponseWriter, r *http.Request) {
+	dir := filepath.Join(s.dataDir, "layouts")
+	os.MkdirAll(dir, 0o755)
+	switch r.Method {
+	case http.MethodGet:
+		var names []string
+		seen := map[string]bool{}
+		if ents, err := fs.ReadDir(web.FS(), "layouts"); err == nil {
+			for _, e := range ents {
+				names = append(names, "layouts/"+e.Name())
+				seen[e.Name()] = true
+			}
+		}
+		if ents, err := os.ReadDir(dir); err == nil {
+			for _, e := range ents {
+				if !seen[e.Name()] {
+					names = append(names, "data:"+e.Name())
+				}
+			}
+		}
+		sort.Strings(names)
+		writeJSON(w, 200, map[string]any{"status": "success", "layouts": names})
+	case http.MethodPost:
+		name := r.URL.Query().Get("name")
+		if name == "" {
+			name = fmt.Sprintf("layout-%d", time.Now().Unix())
+		}
+		name = strings.TrimSuffix(filepath.Base(name), ".json") + ".json"
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if !json.Valid(body) {
+			writeJSON(w, 400, map[string]any{"status": "error", "error": "invalid json"})
+			return
+		}
+		os.WriteFile(filepath.Join(dir, name), body, 0o644)
+		writeJSON(w, 200, map[string]any{"status": "success", "saved": name})
+	case http.MethodDelete:
+		name := filepath.Base(r.URL.Query().Get("name"))
+		os.Remove(filepath.Join(dir, name))
+		writeJSON(w, 200, map[string]any{"status": "success", "deleted": name})
+	default:
+		writeJSON(w, 405, map[string]any{"status": "error", "error": "method"})
+	}
+}
+
+// handleExport：CSV / JSON 历史导出（G.1；缺失值 CSV 用 nan）。
+func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	keys := strings.Split(q.Get("keys"), ",")
+	now := time.Now().UnixMilli()
+	from, _ := strconv.ParseInt(q.Get("from"), 10, 64)
+	to, _ := strconv.ParseInt(q.Get("to"), 10, 64)
+	step, _ := strconv.ParseInt(q.Get("step"), 10, 64)
+	if from == 0 {
+		from = now - 3600_000
+	}
+	if to == 0 {
+		to = now
+	}
+	if step <= 0 {
+		step = 1000
+	}
+	format := q.Get("format")
+	if format == "" {
+		format = "csv"
+	}
+	w.Header().Set("Content-Disposition", "attachment; filename=pulse-export."+format)
+	if format == "json" {
+		series := map[string][]model.Point{}
+		for _, k := range keys {
+			series[strings.TrimSpace(k)] = s.store.History(strings.TrimSpace(k), from, to, step)
+		}
+		writeJSON(w, 200, map[string]any{"status": "success", "series": series})
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv")
+	fmt.Fprintf(w, "ts,metric_key,value,unit\n")
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		latest := s.store.Latest([]string{k})
+		unit := ""
+		if len(latest) > 0 {
+			unit = latest[0].Unit
+		}
+		for _, pt := range s.store.History(k, from, to, step) {
+			fmt.Fprintf(w, "%d,%s,%g,%s\n", pt.TS, k, pt.Avg, unit)
+		}
+	}
+}
+
+// handleAgentSnapshot：一键快照（L.2/L.3，默认 compact）。
+func (s *Server) handleAgentSnapshot(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	compact := q.Get("compact") != "0"
+	maxItems := 20
+	if m, err := strconv.Atoi(q.Get("maxItems")); err == nil && m > 0 && m <= 200 {
+		maxItems = m
+	}
+	latest := s.store.Latest(nil)
+	metrics := map[string]any{}
+	for _, sm := range latest {
+		metrics[sm.MetricKey] = map[string]any{
+			"value": sm.Value, "unit": sm.Unit, "quality": sm.Quality,
+			"source": sm.Source, "estimate": sm.Estimate, "ts": sm.TS,
+		}
+	}
+	procs := s.store.Processes()
+	topProcs := procs
+	if len(topProcs) > maxItems {
+		topProcs = topProcs[:maxItems]
+	}
+	sup, part, unsup := 0, 0, 0
+	for _, e := range s.caps.Entries {
+		switch e.Support {
+		case model.Supported:
+			sup++
+		case model.Partial:
+			part++
+		default:
+			unsup++
+		}
+	}
+	capEntries := s.caps.Entries
+	if compact && len(capEntries) > maxItems {
+		capEntries = capEntries[:maxItems]
+	}
+	data := map[string]any{
+		"meta": map[string]any{
+			"schemaVersion": 1, "generatedAt": time.Now().UnixMilli(),
+			"platform": s.caps.Platform, "nodeId": s.nodeID, "seq": s.store.Seq(),
+			"kernelOrBuild": s.caps.KernelOrBuild, "compact": compact,
+		},
+		"capabilities": map[string]any{
+			"total": len(s.caps.Entries), "supported": sup, "partial": part, "unsupported": unsup,
+			"entries": capEntries,
+		},
+		"metrics":   metrics,
+		"processes": map[string]any{"total": len(procs), "top": topProcs},
+		"alerts":    map[string]any{"count": 0},
+		"casts":     map[string]any{"count": 0},
+		"layouts":   map[string]any{"embedded": true, "dir": s.dataDir},
+		"links": map[string]any{
+			"history":   "/api/v1/history",
+			"processes": "/api/v1/processes",
+			"export":    "/api/v1/export",
+		},
+	}
+	writeJSON(w, 200, map[string]any{"status": "success", "data": data, "warnings": []string{}, "truncated": compact})
+}
+
+// handleWS：/ws/v1/stream，握手带 Token（G.1）。
+func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	if !s.authed(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	ws, err := upgradeWS(w, r)
+	if err != nil {
+		return
+	}
+	c := &Client{ws: ws, hub: s.hub, send: make(chan []byte, 64), keys: map[string]bool{}, closed: make(chan struct{})}
+	s.hub.Add(c)
+
+	// hello 帧
+	hello, _ := json.Marshal(map[string]any{
+		"type": "hello", "nodeId": s.nodeID, "platform": s.caps.Platform,
+		"seq": s.store.Seq(), "ts": time.Now().UnixMilli(),
+		"capabilitiesVersion": s.caps.GeneratedAt,
+	})
+	select {
+	case c.send <- hello:
+	default:
+	}
+
+	// 发送循环
+	go func() {
+		for {
+			select {
+			case <-c.closed:
+				ws.writeFrame(8, nil)
+				ws.Close()
+				return
+			case msg, ok := <-c.send:
+				if !ok {
+					return
+				}
+				log.Printf("ws send %d bytes", len(msg))
+				if err := ws.writeText(msg); err != nil {
+					log.Printf("ws send err: %v", err)
+					return
+				}
+			}
+		}
+	}()
+
+	// 接收循环：subscribe / unsubscribe / ping
+	_, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	go func() {
+		<-c.closed
+		cancel()
+	}()
+	go func() {
+		for {
+			op, payload, err := ws.ReadFrame()
+			if err != nil {
+				log.Printf("ws read end: %v", err)
+				s.hub.Remove(c)
+				close(c.send)
+				return
+			}
+			log.Printf("wsframe op=%d len=%d", op, len(payload))
+			switch op {
+			case 8: // close
+				s.hub.Remove(c)
+				close(c.send)
+				return
+			case 9: // ping -> pong
+				ws.writeFrame(10, payload)
+			case 1:
+				var msg struct {
+					Type       string   `json:"type"`
+					Keys       []string `json:"keys"`
+					IntervalMs int      `json:"intervalMs"`
+				}
+				if json.Unmarshal(payload, &msg) != nil {
+					continue
+				}
+				switch msg.Type {
+				case "subscribe":
+					c.subscribe(msg.Keys)
+					ack, _ := json.Marshal(map[string]any{"type": "subscribed", "keys": msg.Keys, "intervalMs": msg.IntervalMs})
+					select {
+					case c.send <- ack:
+						log.Printf("ws ack queued: %s", string(ack))
+					default:
+						log.Printf("ws ack DROPPED (send full)")
+					}
+				case "unsubscribe":
+					c.subscribe(nil)
+					c.subscribe([]string{})
+					c.mu.Lock()
+					c.keys = map[string]bool{}
+					c.mu.Unlock()
+				case "ping":
+					ws.writeText([]byte(`{"type":"pong"}`))
+				}
+			}
+		}
+	}()
+}

@@ -9,11 +9,11 @@ const ringCapacity = 3600 // 每指标保留 ~1h @1s；M2 换 SQLite 降采样
 
 // Store 内存时序存储 + 最新快照 + seq 发号器（G.2）。
 type Store struct {
-	mu       sync.RWMutex
-	seq      uint64
-	latest   map[string]Sample
-	rings    map[string][]Sample
-	procs    []ProcessInfo
+	mu     sync.RWMutex
+	seq    uint64
+	latest map[string]Sample
+	rings  map[string][]Sample
+	procs  []ProcessInfo
 }
 
 func NewStore() *Store {

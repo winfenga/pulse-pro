@@ -4,12 +4,12 @@ package model
 
 // Quality 取值（G.2）：与能力清单的 support 级别是两套维度，不得混用。
 const (
-	QAvailable         = "available"
-	QVerified          = "verified"
-	QUnavailable       = "unavailable"
-	QPermissionDenied  = "permission_denied"
-	QError             = "error"
-	QNotRequested      = "not_requested"
+	QAvailable        = "available"
+	QVerified         = "verified"
+	QUnavailable      = "unavailable"
+	QPermissionDenied = "permission_denied"
+	QError            = "error"
+	QNotRequested     = "not_requested"
 )
 
 // Support 能力级别（G.3 CapabilityEntry）。
@@ -78,11 +78,11 @@ type CapabilityEntry struct {
 
 // CapabilityReport 能力清单（G.3）。
 type CapabilityReport struct {
-	Platform      string              `json:"platform"`
-	NodeID        string              `json:"nodeId"`
-	KernelOrBuild string              `json:"kernelOrBuild"`
-	GeneratedAt   int64               `json:"generatedAt"`
-	Entries       []CapabilityEntry   `json:"entries"`
+	Platform      string            `json:"platform"`
+	NodeID        string            `json:"nodeId"`
+	KernelOrBuild string            `json:"kernelOrBuild"`
+	GeneratedAt   int64             `json:"generatedAt"`
+	Entries       []CapabilityEntry `json:"entries"`
 }
 
 // ProcessInfo 进程摘要（2.2 / E.2）。

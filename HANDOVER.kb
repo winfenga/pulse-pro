@@ -1,0 +1,212 @@
+# Pulse Pro 交接清单（HANDOVER.kb）
+
+> 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
+> 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
+> 最后更新：2026-12-24 17:00 (+08:00) · 维护人：lead（DSH agent）
+
+---
+
+## 0. 一眼状态
+
+| 项 | 状态 |
+|---|---|
+| git 仓库 | ✅ `pulse-pro/.git`（main 分支） |
+| 编译 | ✅ WSL 内 `go build` 通过，`go vet` 干净 |
+| pulsed 运行 | ✅ mock（:8420）与 linux（:8421）双实例验证过 |
+| REST（G.1 全部端点） | ✅ capabilities / metrics / history / processes / layouts / export / agent/snapshot |
+| WS 帧协议（G.1） | ✅ hello / subscribe / subscribed / samples（seq 递增、按订阅过滤）/ ping-pong |
+| 前端骨架（B.1 Token、KPI、曲线、进程表、能力清单、大屏模式） | ✅ 代码在 `web/`；截图存证 `docs/shot-overview-{mock,linux}.png` |
+| 主题 | ✅ 亮/暗切换（顶栏按钮 + `?theme=` + localStorage）；**亮色为默认基线，暗色次优先**（用户口径 2026-12-24）；截图 `docs/shot-overview-light.png` / `shot-overview-dark.png` |
+| 功耗/温度 KPI | ✅ CPU 与 GPU 分卡分曲线（用户口径 2026-12-24）：6 张 KPI 卡 + 功耗/温度双系列图 |
+| 里程碑 | M1 采集核心 ✅ · M3 Web+WS+鉴权 ✅ · M13 快照骨架 ✅ · 其余见 §8 |
+
+---
+
+## 1. 需求与参考（引用源）
+
+| 文件 | 路径 / 说明 |
+|---|---|
+| SRS 原件 | `C:\Users\wfsyb\.dsh\attachments\v1\files\28\2898f40583c34507745c540a8d94570f34a12402c59c517e7a9c2d4d82054674\PulsePro_软件需求规格说明书.docx`（142566 B，sha256:2898f405…） |
+| SRS 全文 UTF-8 提取 | `C:\Users\wfsyb\Documents\deepseek-harness\default-workspace\PulsePro_SRS_extract.md`（1359 行；docx 的逐段+逐表忠实提取，含全部附录） |
+| 工程 README | `pulse-pro/README.md`（目录说明 + SRS 对照表） |
+| 默认布局 JSON | `pulse-pro/web/layouts/overview-default.json`（SRS G.4 锁定字段原样） |
+| 前端规范 | SRS 第四章 + 附录 B（B.1 CSS 变量 = `web/style.css` 的 `:root`） |
+| 协议规范 | SRS 附录 G（G.1 端点与帧、G.2 Sample/metricKey、G.3 Provider 契约） |
+| 平台战略 | SRS 附录 D（WSL2 开发边界）+ E（双平台）|
+| 特效 / 嵌入 / Cast / Agent | SRS 附录 F、H、I、J、K、L（M4+ 才做，字段已在布局 JSON 预留） |
+
+**口径提醒**（接手必读）：缺失值 = `null`/CSV `nan`/「不可用」，禁止补 0；估算值必须 `estimate=true`；
+能力清单（supported/partial/unsupported）与 Sample.quality 是两套维度；状态色语义全局唯一且配图标/文字。
+
+**用户追加口径**（2026-12-24，优先于 SRS 原文）：
+1. 「黑色次优先。做的时候不要只看黑色界面」→ 亮色为默认基线主题，暗色保留；验收/截图两主题都要看；
+2. 「功耗和温度要把 CPU 和 GPU 分开」→ KPI 与曲线按 CPU/GPU 拆分（现 6 卡：占用/内存/CPU功耗/GPU功耗/CPU温度/GPU温度；
+   功耗图与温度图各双系列）。与 SRS 4.10「4 卡」的差异以用户口径为准，已记录。
+
+---
+
+## 2. 环境（本机实测）
+
+- 宿主机：Windows 10.0.26300.10251；工作区 `C:\Users\wfsyb\Documents\deepseek-harness\default-workspace`
+- WSL：WSL 3.0.5.0，发行版仅 **Ubuntu 26.04.1 LTS**（默认、WSL2、systemd=true、无 .wslconfig）
+- WSL 内工具：Go **1.26.8**、rustc 1.93.1、node、git、python3（**无 pip**）；16 核；内存 6.7 GiB
+- 坑 1：WSL 的 `$HOME` 被 interop 指到 Windows（`C:Userswfsyb`）→ `GOCACHE`/`GOPATH` 必须写**绝对路径** `/root/...`，否则 "GOPATH entry is relative"
+- 坑 2：`pkill -f /tmp/pulsed` 会连自带该字样的 `bash -lc` 一起杀 → 用 `pkill -x pulsed`
+- 坑 3：pwsh 里 `wsl bash -lc @'..'@` 再嵌套 heredoc 会语法错 → 嵌套脚本改走 edit 工具或单引号简化
+- WSL 网络：localhostForwarding 默认开 → Windows 浏览器可直接访问 WSL 内 :8420（附录 D.5）；局域网访问需 portproxy 或 mirrored（未做）
+- 坑 4：**Windows Edge 159 headless 对 http URL 不产出截图**（about:blank 可以）→ 截图走 WSL 内 chromium（snap 159.0.8154）
+- 坑 5：WSL chromium 默认无中文字体 → 已装 `fonts-noto-cjk`
+- 坑 6：headless 页面定时器 ~1s 后冻结 → 前端加了 REST 轮询兜底 + `seedHistory()`（启动/断连时用服务端历史预填曲线）；WS 在 headless 下会主动 close，属环境行为非 bug
+
+---
+
+## 3. 目录结构
+
+```
+pulse-pro/
+├── HANDOVER.kb            ← 本文件
+├── README.md              ← 面向使用者的简介 + SRS 对照
+├── go.mod                 ← module pulsepro, go 1.26, 零外部依赖（标准库含最小 RFC6455）
+├── cmd/pulsed/main.go     ← 入口：flag、provider 选择、采集循环、启动横幅
+├── internal/model/        ← G.2 Sample/metricKey/能力清单 + store.go 时序环（3600 点/指标）
+├── internal/provider/     ← E.3 抽象：provider.go 接口 + linux.go + mock.go
+├── internal/server/       ← server.go（G.1 REST/agent）+ ws.go（RFC6455 + Hub）
+└── web/                   ← embed 前端：index.html / style.css / app.js / layouts/
+```
+
+---
+
+## 4. 编译过程（完整、可复跑）
+
+### 4.1 WSL 内构建（主路径）
+
+```bash
+# 进入工程（WSL 视角；Windows 盘挂载在 /mnt/c）
+cd /mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro
+
+# 关键：HOME 指向 Windows，缓存必须给绝对路径
+export GOCACHE=/root/.cache/go-build
+export GOPATH=/root/go
+
+# 1) 格式化（可选但建议；仓库当前已 gofmt 干净）
+gofmt -l .            # 应无输出
+
+# 2) 静态检查
+go vet ./...          # 应无输出
+
+# 3) 编译单二进制
+go build -o /tmp/pulsed ./cmd/pulsed     # 或工程内：go build -o pulsed ./cmd/pulsed
+```
+
+### 4.2 Windows 侧构建（未实测，理论上同命令）
+
+```powershell
+cd pulse-pro
+$env:GOCACHE="$HOME\.cache\go-build"; $env:GOPATH="$HOME\go"
+go build -o pulsed.exe ./cmd/pulsed
+```
+（Windows 侧 Go 是否安装未验证；WSL 是主编译环境。）
+
+### 4.3 运行
+
+```bash
+# mock：全域合成数据（功耗/温度/GPU/电池/每进程归因都有）
+/tmp/pulsed -addr 127.0.0.1:8420 -provider mock  -token demo1234 -data /tmp/pulse-data
+# linux：WSL 真实 /proc 采集（hwmon/RAPL/电池缺失 → 能力清单标 unsupported）
+/tmp/pulsed -addr 127.0.0.1:8421 -provider linux -token wsltest  -data /tmp/pulse-data2
+```
+
+flag 全集：`-addr`（默认 0.0.0.0:8420）、`-provider auto|linux|mock`、`-token`（默认随机并打印）、
+`-interval`（默认 1000ms）、`-node`、`-data`（默认 `~/.local/share/pulse`）。
+
+### 4.4 验证命令（按序）
+
+```bash
+curl -s http://127.0.0.1:8420/healthz                                  # {"status":"ok","seq":N}
+curl -s 'http://127.0.0.1:8420/api/v1/metrics?token=demo1234&keys=cpu.total.util'
+curl -s 'http://127.0.0.1:8420/api/v1/processes?token=demo1234' | head -c 300
+curl -s 'http://127.0.0.1:8420/api/v1/capabilities?token=demo1234' | head -c 400
+curl -s 'http://127.0.0.1:8420/api/v1/agent/snapshot?token=demo1234&compact=1' | head -c 400
+curl -s 'http://127.0.0.1:8420/api/v1/layouts?token=demo1234'          # 内嵌 overview-default
+curl -s 'http://127.0.0.1:8420/api/v1/export?token=demo1234&format=csv&keys=cpu.total.util'
+node /tmp/wstest.js        # WS 握手+subscribe+收帧自检（脚本见 §4.5）
+```
+
+浏览器：`http://localhost:8420/?token=demo1234`（Windows 侧直接开，localhostForwarding）。
+
+### 4.5 WS 自检脚本 `/tmp/wstest.js`（WSL 内 node，零依赖）
+
+裸 socket 做 RFC6455 握手 → 发掩码 subscribe 帧 → 打印 hello/subscribed/samples 帧 → `WS_OK` 退出。
+重建方法：`cat > /tmp/wstest.js <<'EOF' … EOF`（内容见 git 历史 / 重写即可，约 40 行）。
+**注意**：/tmp 在 WSL 重启后丢失；需要时从本节描述重写。
+
+---
+
+## 5. 验证记录（2026-12-24，WSL）
+
+- `go vet ./...` 干净；`go build` 通过（gofmt 已跑）
+- mock :8420：healthz seq 递增；metrics 返回 26 键（含 `power.process.estimate` ×5，estimate=true）
+- WS：`101` → `hello(node=hq,platform=linux)` → subscribe(len=84) → `subscribed` ack → samples 按订阅过滤 → 客户端 `WS_OK`
+- linux :8421：kernel `6.18.58.1-microsoft-standard-WSL2`；`cpu.total.util`、`cpu.core0..15.util`、
+  `memory.used.*`、`disk.sdd.read/write.bps`、`net.eth0.rx/tx.bps`、`system.load1/uptime_s/process.count` 全部 available；
+  进程表 name/RSS 正确（systemd 15 MB）；hwmon/RAPL/电池 → capabilities `unsupported`（WSL 语义，附录 D.3）
+- 修过的 bug（防复发）：① RFC6455 掩码键在 payload **之前**读；② `case x := range` 不进 select；
+  ③ /proc/stat 键名映射 `cpu→cpu.total.util`、`cpuN→cpu.coreN.util`；④ /proc/pid/stat 的 rss 是字段 21（20 是 vsize）、
+  comm 用 `Index("(")`..`LastIndex(")")` 截取；⑤ pwsh/pkill/heredoc 三个 shell 坑（§2）；
+  ⑥ 温度 KPI 键过滤误写 `startsWith("cooling.temp")`（实际键 `cooling.cpu.temp_c` / hwmon `cooling.temp.*.temp_c`）→ 改 `endsWith("temp_c")`
+- 截图存证（2026-12-24 17:18 / 17:24）：mock 实例 KPI 全有值 + 双系列功耗/温度曲线 + 进程表；
+  linux 实例功耗/温度卡「不可用」态正确、进程表为真实 WSL 进程；亮色（默认）与暗色（?theme=dark）各一张
+- 已知瞬态：linux 实例进程 CPU% 启动头几秒可 >100（snap 启动爆发 + lastProcTime/procPrev 节拍错配），数秒后收敛
+
+---
+
+## 6. 已知遗留（接手优先看）
+
+1. `internal/server/server.go` 里留有调试日志（`wsframe` / `ws send` / `ws ack`）——交付前删或降级为 debug 开关
+2. WS `unsubscribe` 语义脏（空 keys = 全订阅，与「退订」冲突）——M4 前修
+3. 前端 KPI「整机功耗/最高温度」在 linux provider 下走「不可用」态（WSL 无 RAPL/hwmon）——**符合规范**，不是 bug
+4. 前端曲线只有 CPU 一张 + 进程表；堆叠归因图、历史回看 UI、面板编辑器未做（M2/M4）
+5. SQLite 降采样未做（当前内存环 3600 点）；mDNS/多机未做（M5）
+6. Windows provider（PDH/ETW/WMI/D3DKMT/LHM）未做（M7）；pulse-run/pulse-tee 未做（M11）
+7. ~~浏览器截图验收~~ ✅ 已完成（§5，存证 docs/）
+8. linux 进程 CPU% 启动瞬态 >100（§5 末条）——M2 修节拍错配
+9. KPI 6 卡 vs SRS 4.10 的 4 卡：用户口径覆盖，差异已记录在 §1；M4 面板编辑器需支持 6 卡布局
+10. headless 截图时 `$D` 变量展开不可靠（pwsh here-string 通道）→ 截图命令一律写绝对路径
+
+---
+
+## 7. 接手后第一件事
+
+```bash
+# 起双实例（mock 全域 / linux 真采）
+wsl -d Ubuntu -- bash -lc "cd /mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro && go build -o /tmp/pulsed ./cmd/pulsed && (nohup /tmp/pulsed -addr 0.0.0.0:8420 -provider mock -token demo1234 &) && (nohup /tmp/pulsed -addr 0.0.0.0:8421 -provider linux -token wsltest &)"
+# Windows 浏览器打开 http://localhost:8420/?token=demo1234 与 :8421/?token=wsltest
+# headless 截图复现（WSL 内）：
+chromium --headless=new --no-sandbox --disable-gpu --hide-scrollbars --window-size=1600,1000 --timeout=7000 --screenshot=/tmp/s.png 'http://127.0.0.1:8420/?token=demo1234'
+```
+截图已存证（§0/§5）；下一大件是 M2（GPU/NVML、归因堆叠、SQLite、告警），见 §8。
+
+---
+
+## 8. 里程碑对照（SRS 第七章 + 各附录追加）
+
+| 里程碑 | 内容 | 状态 |
+|---|---|---|
+| M1 | 采集引擎（CPU/内存/磁盘/网络/温度/风扇/功耗）+ 进程树 | ✅ 核心（GUI 托盘未做） |
+| M2 | GPU/NVMe/电池 + 每进程归因堆叠 + 历史存储 + 告警 | ⬜ |
+| M3 | Web 服务 + WS 推送 + 基础面板 + 鉴权 | ✅ |
+| M4 | 拖拽面板编辑器 + 组件库 + 多布局 + 主题 + 视觉全量 | ⬜ |
+| M5 | 多机汇集 + mDNS + 只读分享 + 大屏 | ⬜（大屏模式开关已有） |
+| M6 | eBPF 下钻 + 会话录制回放 + 打包发布 | ⬜ |
+| M7/M8 | WindowsProvider + 安装包/服务/托盘 | ⬜ |
+| M9/M10 | 14 类组件 + embed 探测降级 + 本地壳多视图 | ⬜ |
+| M11/M12 | pulse-run/pulse-tee + cast 协议与面板 | ⬜ |
+| M13/M14 | Agent 快照层 ✅ 骨架 + MCP 工具集 | 🔶 骨架 |
+
+---
+
+## 9. git
+
+- 仓库：`pulse-pro/.git`，分支 `main`
+- 提交序列见 `git log --oneline`；约定：每个可运行状态提交一次，message 写 SRS 章节号
+- 未跟踪噪音：`pulsed`/`pulsed.exe` 二进制、`data/`（.gitignore 已列）

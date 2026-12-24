@@ -1,0 +1,377 @@
+// Pulse Pro 前端骨架（SRS 4 章 / 附录 B；WS 协议 G.1；agent L.3）
+(() => {
+  "use strict";
+  const $ = (s) => document.querySelector(s);
+  const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+  const params = new URLSearchParams(location.search);
+  let token = params.get("token") || localStorage.getItem("pulse_token") || "";
+
+  const state = {
+    ws: null, reconnects: 0, live: false,
+    rangeMs: 300000,
+    buffers: {},          // metricKey -> [{ts, v}]
+    caps: new Map(),      // metricKey -> CapabilityEntry
+    cpuTempKeys: [],      // CPU 温度键（KPI/曲线取最高）
+    gpuTempKeys: [],      // GPU 温度键
+    lastSeq: 0,
+    restLastTs: 0,
+  };
+  const BUF_CAP = 3600;
+
+  // ── KPI 卡定义（4.10 总览页） ──
+  // 功耗与温度按 CPU / GPU 分卡（用户口径 2026-12-24）
+  const CARDS = [
+    { el: "#kpi-cpu", key: "cpu.total.util", fmt: (v) => v.toFixed(1), warn: 75, danger: 90 },
+    { el: "#kpi-mem", key: "memory.used.bytes", fmt: (v) => (v / 2 ** 30).toFixed(1), note: "#kpi-mem-note" },
+    { el: "#kpi-power", key: "power.cpu.package", fmt: (v) => v.toFixed(1), warn: 65, danger: 90 },
+    { el: "#kpi-gpu", key: "power.gpu.0.watts", fmt: (v) => v.toFixed(1), warn: 100, danger: 175 },
+    { el: "#kpi-ctemp", key: "__cpu_temp__", fmt: (v) => v.toFixed(1), warn: 75, danger: 90 },
+    { el: "#kpi-gtemp", key: "__gpu_temp__", fmt: (v) => v.toFixed(1), warn: 80, danger: 95 },
+  ];
+  const NA_FALLBACK = {
+    "#kpi-power": "power.cpu.package", "#kpi-gpu": "power.gpu.0.watts",
+    "#kpi-ctemp": "cooling.cpu.temp_c", "#kpi-gtemp": "gpu.0.temp_c",
+  };
+
+  function fmtBytes(b) {
+    if (b >= 2 ** 30) return (b / 2 ** 30).toFixed(1) + " GB";
+    if (b >= 2 ** 20) return (b / 2 ** 20).toFixed(0) + " MB";
+    return (b / 2 ** 10).toFixed(0) + " KB";
+  }
+
+  function api(path) {
+    const sep = path.includes("?") ? "&" : "?";
+    return fetch(path + sep + "token=" + encodeURIComponent(token)).then((r) => r.json());
+  }
+
+  // ── 能力清单（5 章：缺失标「不可用」） ──
+  async function loadCaps() {
+    try {
+      const caps = await api("/api/v1/capabilities");
+      state.caps = new Map(caps.entries.map((e) => [e.metricKey, e]));
+      const temps = caps.entries.filter((e) => e.metricKey.endsWith("temp_c") && e.support === "supported");
+      state.cpuTempKeys = temps.filter((e) => /cpu|core|k10|package|tctl|tdie/.test(e.metricKey)).map((e) => e.metricKey);
+      state.gpuTempKeys = temps.filter((e) => /gpu|amdgpu|radeon|nvidia/.test(e.metricKey)).map((e) => e.metricKey);
+      $("#node-badge").textContent = caps.nodeId;
+      $("#platform-badge").textContent = caps.platform + " · " + caps.kernelOrBuild;
+      renderCapTable(caps.entries);
+      // KPI 卡「不可用」态（5 章：缺失标不可用，不补 0）
+      for (const c of CARDS) {
+        const card = $(c.el);
+        if (c.el === "#kpi-ctemp") { card.classList.toggle("na", !state.cpuTempKeys.length && !(state.caps.get("cooling.cpu.temp_c") || {}).supported); continue; }
+        if (NA_FALLBACK[c.el]) {
+          const e = state.caps.get(NA_FALLBACK[c.el]);
+          card.classList.toggle("na", !e || e.support !== "supported");
+        }
+      }
+      seedHistory();
+    } catch (err) {
+      console.error("caps", err);
+    }
+  }
+
+  function renderCapTable(entries) {
+    const tb = $("#cap-table tbody");
+    tb.innerHTML = entries.map((e) => {
+      const ico = e.support === "supported" ? "✓" : e.support === "partial" ? "△" : "✕";
+      return `<tr>
+        <td class="num-col" style="text-align:left">${e.metricKey}</td>
+        <td><span class="support ${e.support}">${ico} ${e.support}</span></td>
+        <td class="num-col" style="text-align:left">${e.source}</td>
+        <td class="num-col">${e.defaultIntervalMs}ms</td>
+        <td style="color:var(--text-secondary)">${e.note || ""}</td>
+      </tr>`;
+    }).join("");
+  }
+
+  // ── WebSocket（G.1：hello/subscribe/samples；重连计数 + 断连横幅） ──
+  function connectWS() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const url = `${proto}://${location.host}/ws/v1/stream?token=${encodeURIComponent(token)}`;
+    const ws = new WebSocket(url);
+    state.ws = ws;
+    ws.onopen = () => {
+      state.live = true;
+      $("#live-dot").parentElement.classList.remove("off");
+      $("#live-label").textContent = "LIVE";
+      $("#conn-banner").hidden = true;
+      const keys = Array.from(state.caps.values())
+        .filter((e) => e.support === "supported")
+        .map((e) => e.metricKey);
+      keys.push("power.process.estimate");
+      ws.send(JSON.stringify({ type: "subscribe", keys, intervalMs: 1000 }));
+    };
+    ws.onmessage = (ev) => {
+      let msg;
+      try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.type === "hello") {
+        localStorage.setItem("pulse_token", token);
+        state.lastSeq = msg.seq || 0;
+        $("#node-status").textContent =
+          `node=${msg.nodeId} platform=${msg.platform} seq起点=${msg.seq}`;
+        loadAgentSnapshot();
+      } else if (msg.type === "samples") {
+        state.lastSeq = msg.samples.length ? msg.samples[msg.samples.length - 1].seq : state.lastSeq;
+        for (const s of msg.samples) pushSample(s);
+        renderAll();
+      }
+    };
+    ws.onclose = () => {
+      state.live = false;
+      $("#live-dot").parentElement.classList.add("off");
+      $("#live-label").textContent = "OFFLINE";
+      state.reconnects++;
+      $("#reconnect-count").textContent = String(state.reconnects);
+      $("#conn-banner").hidden = false;
+      seedHistory();
+      setTimeout(connectWS, 2000);
+    };
+  }
+
+  function pushSample(s) {
+    if (s.value == null) return; // 缺失值不入曲线（B.5：断线留空不补 0）
+    const b = state.buffers[s.metricKey] || (state.buffers[s.metricKey] = []);
+    if (b.length && b[b.length - 1].ts === s.ts) return; // 幂等：同 ts 不重复入环
+    b.push({ ts: s.ts, v: s.value });
+    if (b.length > BUF_CAP) b.splice(0, b.length - BUF_CAP);
+  }
+
+  // 启动/断连时用服务端历史预填曲线（headless 截图与断连恢复都受益）
+  function seedHistory() {
+    const keys = ["cpu.total.util", "memory.used.percent",
+      "power.cpu.package", "power.gpu.0.watts",
+      "cooling.cpu.temp_c", "gpu.0.temp_c",
+      ...state.cpuTempKeys, ...state.gpuTempKeys];
+    const now = Date.now();
+    api("/api/v1/history?keys=" + keys.join(",") + "&from=" + (now - 300000) + "&to=" + now + "&step=1000")
+      .then((res) => {
+        let n = 0;
+        for (const k of keys) {
+          for (const p of (res.series || {})[k] || []) {
+            pushSample({ metricKey: k, ts: p.ts, value: p.avg });
+            n++;
+          }
+        }
+        if (n) renderAll();
+      }).catch(() => {});
+  }
+
+  // ── 渲染 ──
+  function renderAll() {
+    const now = Date.now();
+    for (const c of CARDS) {
+      const card = $(c.el);
+      let v = null;
+      if (c.key === "__cpu_temp__" || c.key === "__gpu_temp__") {
+        const list = c.key === "__cpu_temp__" ? state.cpuTempKeys : state.gpuTempKeys;
+        const fb = c.key === "__cpu_temp__" ? "cooling.cpu.temp_c" : "gpu.0.temp_c";
+        const keys = list.length ? list : [fb];
+        let mx = null;
+        for (const k of keys) {
+          const b = state.buffers[k];
+          if (b && b.length) {
+            const last = b[b.length - 1].v;
+            if (mx == null || last > mx) mx = last;
+          }
+        }
+        v = mx;
+      } else {
+        const b = state.buffers[c.key];
+        if (b && b.length) v = b[b.length - 1].v;
+      }
+      const numEl = card.querySelector(".num");
+      if (v == null) {
+        if (!card.classList.contains("na")) numEl.textContent = "—";
+        continue;
+      }
+      numEl.textContent = c.fmt(v);
+      if (c.warn != null) {
+        card.style.borderColor = v >= c.danger ? "var(--status-danger)"
+          : v >= c.warn ? "var(--status-warn)" : "var(--border-subtle)";
+      }
+    }
+    const memPct = state.buffers["memory.used.percent"];
+    if (memPct && memPct.length) $("#kpi-mem-note").textContent = "占比 " + memPct[memPct.length - 1].v.toFixed(1) + "%";
+    $("#last-update").textContent = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    // 功耗 / 温度双系列图（CPU 与 GPU 分开，统一时间轴）
+    const cpuT = state.cpuTempKeys[0] || "cooling.cpu.temp_c";
+    const gpuT = state.gpuTempKeys[0] || "gpu.0.temp_c";
+    drawChart($("#chart-cpu"), [
+      { key: "power.cpu.package", color: cssv("--data-1", "#33BBEE"), label: "CPU W" },
+      { key: "power.gpu.0.watts", color: cssv("--data-5", "#44AA99"), label: "GPU W" },
+    ], "W", 65, 90);
+    drawChart($("#chart-temp"), [
+      { key: cpuT, color: cssv("--data-2", "#0077BB"), label: "CPU °C" },
+      { key: gpuT, color: cssv("--data-error", "#EE6677"), label: "GPU °C" },
+    ], "C", 75, 90);
+  }
+
+  function windowed(key) {
+    const b = state.buffers[key] || [];
+    const cut = Date.now() - state.rangeMs;
+    return b.filter((p) => p.ts >= cut);
+  }
+
+  // 多系列折线（B.5：统一时间轴、图例靠近图表右上、阈值虚线+状态色+文字）
+  function drawChart(canvas, series, unit, warn, danger) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = canvas.clientWidth || 800, H = 320;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, W, H);
+    const padL = 44, padB = 20, padT = 26, padR = 10;
+    const all = [];
+    for (const s of series) all.push(...windowed(s.key));
+    let lo = 0, hi = 100;
+    if (all.length) {
+      lo = Math.min(...all.map((p) => p.v)); hi = Math.max(...all.map((p) => p.v));
+      if (hi - lo < 1e-6) hi = lo + 1;
+      const pad = (hi - lo) * 0.15; lo -= pad; hi += pad;
+      if (lo > 0 && warn == null) lo = 0;
+    }
+    // 网格（仅水平、1px 描边色，随主题）
+    ctx.strokeStyle = cssv("--border-subtle", "#242C3D"); ctx.lineWidth = 1;
+    ctx.font = "12px ui-monospace, Menlo, Consolas, monospace";
+    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + (H - padT - padB) * i / 4;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      const val = hi - (hi - lo) * i / 4;
+      ctx.fillText(val.toFixed(val >= 100 ? 0 : 1), 4, y + 4);
+    }
+    const drawTh = (tv, col, label) => {
+      if (tv == null || tv < lo || tv > hi) return;
+      const y = padT + (H - padT - padB) * (hi - tv) / (hi - lo);
+      ctx.save(); ctx.setLineDash([4, 4]); ctx.strokeStyle = col; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      ctx.fillStyle = col; ctx.fillText(label, W - padR - 46, y - 4); ctx.restore();
+    };
+    drawTh(warn, cssv("--status-warn", "#FAAD14"), "warn");
+    drawTh(danger, cssv("--status-danger", "#F5222D"), "danger");
+    // 统一时间轴（B.5）
+    let t0 = Infinity, t1 = -Infinity;
+    for (const p of all) { if (p.ts < t0) t0 = p.ts; if (p.ts > t1) t1 = p.ts; }
+    const span = Math.max(t1 - t0, 1);
+    for (const s of series) {
+      const pts = windowed(s.key);
+      if (pts.length > 1) {
+        ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.beginPath();
+        pts.forEach((p, i) => {
+          const x = padL + (W - padL - padR) * (p.ts - t0) / span;
+          const y = padT + (H - padT - padB) * (hi - p.v) / (hi - lo);
+          i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        const lp = pts[pts.length - 1];
+        const x = padL + (W - padL - padR) * (lp.ts - t0) / span;
+        const y = padT + (H - padT - padB) * (hi - lp.v) / (hi - lo);
+        ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill();
+      }
+    }
+    // 图例（靠近图表、右上）
+    let lx = padL + 8;
+    ctx.font = "11px ui-monospace, Menlo, Consolas, monospace";
+    for (const s of series) {
+      ctx.fillStyle = s.color; ctx.fillRect(lx, 8, 10, 3);
+      ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+      ctx.fillText(s.label, lx + 14, 12);
+      lx += 14 + ctx.measureText(s.label).width + 16;
+    }
+    if (!all.length) {
+      ctx.fillStyle = cssv("--text-disabled", "#525B6E");
+      ctx.fillText("暂无数据（等待 WebSocket 推送）", padL + 8, H / 2);
+    }
+    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    ctx.fillText(unit || "", padL, H - 6);
+  }
+
+  // ── REST 轮询兜底：WS 断连/冻结时数据仍可达（B.5 断连状态设计） ──
+  function loadMetricsREST() {
+    api("/api/v1/metrics").then((res) => {
+      let maxTs = 0;
+      for (const s of res.samples || []) {
+        if (s.ts > maxTs) maxTs = s.ts;
+        pushSample(s);
+      }
+      if (maxTs > state.restLastTs) {
+        state.restLastTs = maxTs;
+        renderAll();
+      }
+    }).catch(() => {});
+  }
+
+  // ── 进程表（2s 轮询；B.3 等宽右对齐） ──
+  async function loadProcs() {
+    try {
+      const res = await api("/api/v1/processes");
+      const rows = (res.processes || []).slice(0, 60).map((p) =>
+        `<tr><td class="num-col" style="text-align:left">${p.pid}</td>
+         <td>${p.name}</td>
+         <td class="num-col">${p.cpuPercent.toFixed(1)}</td>
+         <td class="num-col">${fmtBytes(p.memRssBytes)}</td>
+         <td title="${(p.cmdline || "").replace(/"/g, "&quot;")}">${p.cmdline || ""}</td></tr>`);
+      $("#proc-table tbody").innerHTML = rows.length ? rows.join("")
+        : `<tr><td colspan="5" class="empty">无进程数据</td></tr>`;
+    } catch { /* 断连时保留旧表 */ }
+  }
+
+  // ── Agent 快照（L.3） ──
+  async function loadAgentSnapshot() {
+    try {
+      const res = await api("/api/v1/agent/snapshot?scope=all&compact=1&maxItems=20");
+      $("#agent-link").href = "/api/v1/agent/snapshot?token=" + encodeURIComponent(token) + "&scope=all&compact=1";
+      $("#agent-pre").textContent = JSON.stringify(res, null, 2).slice(0, 6000);
+    } catch { /* ignore */ }
+  }
+
+  // ── 交互 ──
+  $("#range-seg").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button");
+    if (!b) return;
+    $$("#range-seg button").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    state.rangeMs = Number(b.dataset.range);
+    renderAll();
+  });
+  $("#btn-bigscreen").addEventListener("click", () => document.body.classList.toggle("bigscreen"));
+
+  // ── 主题：亮色为默认基线，暗色次优先（localStorage + 系统偏好初始化） ──
+  const cssv = (n, fb) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || fb;
+  function applyTheme(t) {
+    document.documentElement.dataset.theme = t;
+    localStorage.setItem("pulse_theme", t);
+    $("#btn-theme").textContent = t === "light" ? "暗色" : "亮色";
+    renderAll(); // 图表取色随主题刷新
+  }
+  applyTheme(params.get("theme") || localStorage.getItem("pulse_theme") ||
+    (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+  $("#btn-theme").addEventListener("click", () =>
+    applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light"));
+  $("#token-go").addEventListener("click", () => {
+    token = $("#token-input").value.trim();
+    if (token) { localStorage.setItem("pulse_token", token); location.reload(); }
+  });
+  $$(".nav-item").forEach((a) => a.addEventListener("click", () => {
+    $$(".nav-item").forEach((x) => x.classList.remove("active"));
+    a.classList.add("active");
+  }));
+
+  // ── 启动 ──
+  if (!token) {
+    $("#token-box").hidden = false;
+  }
+  loadCaps().then(() => {
+    if (token) connectWS();
+    else {
+      // 无 token：静态页可开，API 401 → 提示输入
+      $("#node-status").textContent = "未提供 Token：右上角输入 pulsed 启动时打印的 Token";
+    }
+  });
+  setInterval(loadProcs, 2000);
+  loadProcs();
+  setInterval(loadMetricsREST, 1000);
+  loadMetricsREST();
+  seedHistory();
+})();

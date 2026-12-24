@@ -1,0 +1,5 @@
+pulsed
+pulsed.exe
+*.exe
+data/
+*.log

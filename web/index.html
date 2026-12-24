@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pulse Pro · 硬件透视仪</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="conn-banner" class="conn-banner" hidden>
+  <span class="icon">⚠</span> WebSocket 断连，正在重连…（<span id="reconnect-count">0</span> 次）
+</div>
+
+<header class="topbar">
+  <div class="topbar-left">
+    <span class="product">Pulse Pro</span>
+    <span id="node-badge" class="badge">—</span>
+    <span id="platform-badge" class="badge">—</span>
+  </div>
+  <div class="topbar-center">
+    <div class="segmented" id="range-seg">
+      <button data-range="300000" class="active">5min</button>
+      <button data-range="3600000">1h</button>
+      <button data-range="21600000">6h</button>
+      <button data-range="86400000">24h</button>
+      <button data-range="604800000">7d</button>
+    </div>
+    <button id="btn-theme" class="btn" title="亮/暗主题切换（B.1 基线 + 亮色）">暗色</button>
+    <button id="btn-bigscreen" class="btn" title="大屏模式（4.7）">大屏</button>
+  </div>
+  <div class="topbar-right">
+    <span class="live"><span class="live-dot" id="live-dot"></span><span id="live-label">LIVE</span></span>
+    <span id="last-update" class="last-update">—</span>
+    <span id="token-box" class="token-box" hidden>
+      <input id="token-input" type="text" placeholder="Token">
+      <button id="token-go" class="btn btn-primary">连接</button>
+    </span>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="sidebar" id="sidebar">
+    <a href="#sec-overview" class="nav-item active"><span class="nav-ico">▦</span>总览</a>
+    <a href="#sec-processes" class="nav-item"><span class="nav-ico">☰</span>进程</a>
+    <a href="#sec-capabilities" class="nav-item"><span class="nav-ico">⚙</span>能力清单</a>
+    <a href="#sec-agent" class="nav-item"><span class="nav-ico">⌘</span>Agent 快照</a>
+  </nav>
+
+  <main class="content">
+    <!-- 第一行：4 × KPI 卡（B.2 / B.3：h=128px，跨 3 列） -->
+    <section id="sec-overview" class="kpi-row">
+      <div class="kpi-card" id="kpi-cpu">
+        <div class="kpi-name">CPU 占用 <span class="kpi-chip" id="kpi-cpu-delta"></span></div>
+        <div class="kpi-value"><span class="num" data-key="cpu.total.util">—</span><span class="unit">%</span></div>
+        <div class="kpi-note">全部核心平均利用率</div>
+      </div>
+      <div class="kpi-card" id="kpi-mem">
+        <div class="kpi-name">内存已用</div>
+        <div class="kpi-value"><span class="num" data-key="memory.used.bytes">—</span><span class="unit">GB</span></div>
+        <div class="kpi-note" id="kpi-mem-note">—</div>
+      </div>
+      <div class="kpi-card" id="kpi-power">
+        <div class="kpi-name">CPU 功耗</div>
+        <div class="kpi-value"><span class="num" data-key="power.cpu.package">—</span><span class="unit">W</span></div>
+        <div class="kpi-note">RAPL / LHM / mock</div>
+      </div>
+      <div class="kpi-card" id="kpi-gpu">
+        <div class="kpi-name">GPU 功耗</div>
+        <div class="kpi-value"><span class="num" data-key="power.gpu.0.watts">—</span><span class="unit">W</span></div>
+        <div class="kpi-note">NVML / LHM / mock</div>
+      </div>
+      <div class="kpi-card" id="kpi-ctemp">
+        <div class="kpi-name">CPU 温度</div>
+        <div class="kpi-value"><span class="num" data-key="cooling.cpu.temp_c">—</span><span class="unit">°C</span></div>
+        <div class="kpi-note">coretemp / hwmon / mock</div>
+      </div>
+      <div class="kpi-card" id="kpi-gtemp">
+        <div class="kpi-name">GPU 温度</div>
+        <div class="kpi-value"><span class="num" data-key="gpu.0.temp_c">—</span><span class="unit">°C</span></div>
+        <div class="kpi-note">NVML / hwmon / mock</div>
+      </div>
+    </section>
+
+    <!-- 第二行：左 8 列曲线 + 右 4 列告警/节点状态 -->
+    <section class="mid-row">
+      <div class="card chart-card" style="grid-column: span 5;">
+        <div class="card-head"><span class="card-title">功耗 · CPU / GPU 实时</span><span class="card-sub">双系列同单位 W · 图例见右上</span></div>
+        <canvas id="chart-cpu" height="320"></canvas>
+      </div>
+      <div class="card chart-card" style="grid-column: span 3;">
+        <div class="card-head"><span class="card-title">温度 · CPU / GPU</span><span class="card-sub">°C</span></div>
+        <canvas id="chart-temp" height="320"></canvas>
+      </div>
+      <div class="card" style="grid-column: span 4;">
+        <div class="card-head"><span class="card-title">告警与节点状态</span></div>
+        <div id="alert-list" class="alert-list">
+          <div class="alert-item ok"><span class="icon">✓</span><span>正常 · 无活动告警</span></div>
+        </div>
+        <div id="node-status" class="node-status">—</div>
+      </div>
+    </section>
+
+    <!-- 第三行：全宽进程堆叠（M2）占位 + 进程表 -->
+    <section id="sec-processes" class="card">
+      <div class="card-head"><span class="card-title">进程占用</span><span class="card-sub">按 CPU% 排序 · 2s 刷新</span></div>
+      <div class="proc-wrap">
+        <table class="proc-table" id="proc-table">
+          <thead><tr><th>PID</th><th>名称</th><th class="num-col">CPU%</th><th class="num-col">RSS</th><th>命令行</th></tr></thead>
+          <tbody><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="sec-capabilities" class="card">
+      <div class="card-head"><span class="card-title">能力清单</span><span class="card-sub">supported / partial / unsupported · 缺失显示「不可用」</span></div>
+      <div class="cap-wrap">
+        <table class="proc-table" id="cap-table">
+          <thead><tr><th>metricKey</th><th>能力</th><th>来源</th><th>默认间隔</th><th>说明</th></tr></thead>
+          <tbody><tr><td colspan="5" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="sec-agent" class="card">
+      <div class="card-head"><span class="card-title">Agent 一键快照</span>
+        <a class="btn" id="agent-link" href="#" target="_blank">/api/v1/agent/snapshot</a></div>
+      <pre id="agent-pre" class="agent-pre">（点击打开；compact=1 默认瘦身快照，L.2）</pre>
+    </section>
+
+    <footer class="foot">Pulse Pro SRS V1.0 · 骨架 M1/M3 · 深色 Token 按附录 B.1</footer>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
