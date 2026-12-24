@@ -1,0 +1,179 @@
+﻿/HQ/L21D3PF0/Capacities/Remaining Capacity | Remaining Capacity | Energy | 38150 mWh
+/HQ/L21D3PF0/Capacities/Fully-Charged Capacity | Fully-Charged Capacity | Energy | 39920 mWh
+/HQ/L21D3PF0/Capacities/Designed Capacity | Designed Capacity | Energy | 42000 mWh
+/HQ/L21D3PF0/Levels/Degradation Level | Degradation Level | Level | 5.0 %
+/HQ/L21D3PF0/Levels/Charge Level | Charge Level | Level | 95.6 %
+/HQ/L21D3PF0/Powers/Charge/Discharge Rate | Charge/Discharge Rate | Power | 0.0 W
+/HQ/L21D3PF0/Currents/Charge/Discharge Current | Charge/Discharge Current | Current | 0.000 A
+/HQ/L21D3PF0/Voltages/Voltage | Voltage | Voltage | 12.046 V
+/HQ/以太网/Throughput/Download Speed | Download Speed | Throughput | 0.0 KB/s
+/HQ/以太网/Throughput/Upload Speed | Upload Speed | Throughput | 0.0 KB/s
+/HQ/以太网/Data/Data Downloaded | Data Downloaded | Data | 0.0 GB
+/HQ/以太网/Data/Data Uploaded | Data Uploaded | Data | 0.0 GB
+/HQ/以太网/Load/Network Utilization | Network Utilization | Load | 0.0 %
+/HQ/蓝牙网络连接/Throughput/Download Speed | Download Speed | Throughput | 0.0 KB/s
+/HQ/蓝牙网络连接/Throughput/Upload Speed | Upload Speed | Throughput | 0.0 KB/s
+/HQ/蓝牙网络连接/Data/Data Downloaded | Data Downloaded | Data | 0.0 GB
+/HQ/蓝牙网络连接/Data/Data Uploaded | Data Uploaded | Data | 0.0 GB
+/HQ/蓝牙网络连接/Load/Network Utilization | Network Utilization | Load | 0.0 %
+/HQ/本地连接* 2/Throughput/Download Speed | Download Speed | Throughput | 0.0 KB/s
+/HQ/本地连接* 2/Throughput/Upload Speed | Upload Speed | Throughput | 0.0 KB/s
+/HQ/本地连接* 2/Data/Data Downloaded | Data Downloaded | Data | 0.0 GB
+/HQ/本地连接* 2/Data/Data Uploaded | Data Uploaded | Data | 0.0 GB
+/HQ/本地连接* 2/Load/Network Utilization | Network Utilization | Load | 0.0 %
+/HQ/本地连接* 1/Throughput/Download Speed | Download Speed | Throughput | 0.0 KB/s
+/HQ/本地连接* 1/Throughput/Upload Speed | Upload Speed | Throughput | 0.0 KB/s
+/HQ/本地连接* 1/Data/Data Downloaded | Data Downloaded | Data | 0.0 GB
+/HQ/本地连接* 1/Data/Data Uploaded | Data Uploaded | Data | 0.0 GB
+/HQ/本地连接* 1/Load/Network Utilization | Network Utilization | Load | 0.0 %
+/HQ/WLAN/Throughput/Download Speed | Download Speed | Throughput | 112.7 KB/s
+/HQ/WLAN/Throughput/Upload Speed | Upload Speed | Throughput | 26.8 KB/s
+/HQ/WLAN/Data/Data Downloaded | Data Downloaded | Data | 3.0 GB
+/HQ/WLAN/Data/Data Uploaded | Data Uploaded | Data | 2.5 GB
+/HQ/WLAN/Load/Network Utilization | Network Utilization | Load | 0.2 %
+/HQ/vEthernet (WSL (Hyper-V firewall))/Throughput/Download Speed | Download Speed | Throughput | 0.0 KB/s
+/HQ/vEthernet (WSL (Hyper-V firewall))/Throughput/Upload Speed | Upload Speed | Throughput | 0.0 KB/s
+/HQ/vEthernet (WSL (Hyper-V firewall))/Data/Data Downloaded | Data Downloaded | Data | 0.1 GB
+/HQ/vEthernet (WSL (Hyper-V firewall))/Data/Data Uploaded | Data Uploaded | Data | 1.8 GB
+/HQ/vEthernet (WSL (Hyper-V firewall))/Load/Network Utilization | Network Utilization | Load | 0.0 %
+/HQ/Tailscale/Throughput/Download Speed | Download Speed | Throughput | 98.8 KB/s
+/HQ/Tailscale/Throughput/Upload Speed | Upload Speed | Throughput | 2.7 KB/s
+/HQ/Tailscale/Data/Data Downloaded | Data Downloaded | Data | 0.5 GB
+/HQ/Tailscale/Data/Data Uploaded | Data Uploaded | Data | 1.5 GB
+/HQ/Tailscale/Load/Network Utilization | Network Utilization | Load | 0.0 %
+/HQ/UMIS RPJYJ512MKN1QWY/Throughput/Write Rate | Write Rate | Throughput | 372.2 KB/s
+/HQ/UMIS RPJYJ512MKN1QWY/Throughput/Read Rate | Read Rate | Throughput | 0.0 KB/s
+/HQ/UMIS RPJYJ512MKN1QWY/Data/Total Space | Total Space | Data | 512.1 GB
+/HQ/UMIS RPJYJ512MKN1QWY/Data/Free Space | Free Space | Data | 326.1 GB
+/HQ/UMIS RPJYJ512MKN1QWY/Data/Data Written | Data Written | Data | 11216.0 GB
+/HQ/UMIS RPJYJ512MKN1QWY/Data/Data Read | Data Read | Data | 15632.0 GB
+/HQ/UMIS RPJYJ512MKN1QWY/Factors/Power On Hours | Power On Hours | Factor | 2990.000
+/HQ/UMIS RPJYJ512MKN1QWY/Factors/Power On Count | Power On Count | Factor | 1053.000
+/HQ/UMIS RPJYJ512MKN1QWY/Levels/Percentage Used | Percentage Used | Level | 3.0 %
+/HQ/UMIS RPJYJ512MKN1QWY/Levels/Available Spare Threshold | Available Spare Threshold | Level | 10.0 %
+/HQ/UMIS RPJYJ512MKN1QWY/Levels/Available Spare | Available Spare | Level | 100.0 %
+/HQ/UMIS RPJYJ512MKN1QWY/Levels/Life | Life | Level | 97.0 %
+/HQ/UMIS RPJYJ512MKN1QWY/Load/Total Activity | Total Activity | Load | 0.5 %
+/HQ/UMIS RPJYJ512MKN1QWY/Load/Write Activity | Write Activity | Load | 1.5 %
+/HQ/UMIS RPJYJ512MKN1QWY/Load/Read Activity | Read Activity | Load | 0.0 %
+/HQ/UMIS RPJYJ512MKN1QWY/Load/Used Space | Used Space | Load | 36.3 %
+/HQ/UMIS RPJYJ512MKN1QWY/Temperatures/Critical Temperature | Critical Temperature | Temperature | 82.0 °C
+/HQ/UMIS RPJYJ512MKN1QWY/Temperatures/Warning Temperature | Warning Temperature | Temperature | 79.0 °C
+/HQ/UMIS RPJYJ512MKN1QWY/Temperatures/Temperature #2 | Temperature #2 | Temperature | 33.9 °C
+/HQ/UMIS RPJYJ512MKN1QWY/Temperatures/Temperature #1 | Temperature #1 | Temperature | 26.9 °C
+/HQ/UMIS RPJYJ512MKN1QWY/Temperatures/Composite Temperature | Composite Temperature | Temperature | 27.0 °C
+/HQ/AMD Radeon(TM) Graphics/Data/D3D Shared Memory Total | D3D Shared Memory Total | SmallData | 7090.7 MB
+/HQ/AMD Radeon(TM) Graphics/Data/D3D Shared Memory Free | D3D Shared Memory Free | SmallData | 6922.7 MB
+/HQ/AMD Radeon(TM) Graphics/Data/D3D Shared Memory Used | D3D Shared Memory Used | SmallData | 168.0 MB
+/HQ/AMD Radeon(TM) Graphics/Data/D3D Dedicated Memory Total | D3D Dedicated Memory Total | SmallData | 2031.6 MB
+/HQ/AMD Radeon(TM) Graphics/Data/D3D Dedicated Memory Free | D3D Dedicated Memory Free | SmallData | 1398.4 MB
+/HQ/AMD Radeon(TM) Graphics/Data/D3D Dedicated Memory Used | D3D Dedicated Memory Used | SmallData | 633.2 MB
+/HQ/AMD Radeon(TM) Graphics/Data/GPU Memory Total | GPU Memory Total | SmallData | 2048.0 MB
+/HQ/AMD Radeon(TM) Graphics/Data/GPU Memory Free | GPU Memory Free | SmallData | 1415.0 MB
+/HQ/AMD Radeon(TM) Graphics/Data/GPU Memory Used | GPU Memory Used | SmallData | 633.0 MB
+/HQ/AMD Radeon(TM) Graphics/Factors/Fullscreen FPS | Fullscreen FPS | Factor | -1.000
+/HQ/AMD Radeon(TM) Graphics/Load/D3D Video JPEG | D3D Video JPEG | Load | 0.0 %
+/HQ/AMD Radeon(TM) Graphics/Load/D3D Video Decode 1 | D3D Video Decode 1 | Load | 0.0 %
+/HQ/AMD Radeon(TM) Graphics/Load/D3D Video Codec 0 | D3D Video Codec 0 | Load | 0.0 %
+/HQ/AMD Radeon(TM) Graphics/Load/D3D Timer 0 | D3D Timer 0 | Load | 0.0 %
+/HQ/AMD Radeon(TM) Graphics/Load/D3D Security 1 | D3D Security 1 | Load | 0.0 %
+/HQ/AMD Radeon(TM) Graphics/Load/D3D High Priority Compute | D3D High Priority Compute | Load | 0.0 %
+/HQ/AMD Radeon(TM) Graphics/Load/D3D High Priority 3D | D3D High Priority 3D | Load | 0.0 %
+/HQ/AMD Radeon(TM) Graphics/Load/D3D Copy | D3D Copy | Load | 0.0 %
+/HQ/AMD Radeon(TM) Graphics/Load/D3D Compute 1 | D3D Compute 1 | Load | 0.0 %
+/HQ/AMD Radeon(TM) Graphics/Load/D3D Compute 0 | D3D Compute 0 | Load | 0.0 %
+/HQ/AMD Radeon(TM) Graphics/Load/D3D 3D | D3D 3D | Load | 0.2 %
+/HQ/AMD Radeon(TM) Graphics/Load/GPU Core | GPU Core | Load | 0.0 %
+/HQ/AMD Radeon(TM) Graphics/Clocks/GPU Memory | GPU Memory | Clock | 1200.0 MHz
+/HQ/AMD Radeon(TM) Graphics/Clocks/GPU Core | GPU Core | Clock | 200.0 MHz
+/HQ/AMD Radeon(TM) Graphics/Voltages/GPU Core | GPU Core | Voltage | 0.004 V
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tWTR_L (Write to Read Time) | tWTR_L (Write to Read Time) | Timing | 7.500 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tWTR_S (Write to Read Time) | tWTR_S (Write to Read Time) | Timing | 2.500 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tWR (Write Recovery Time) | tWR (Write Recovery Time) | Timing | 15.000 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tCCD_L (CAS to CAS Delay Time) | tCCD_L (CAS to CAS Delay Time) | Timing | 5.000 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tRRD_L (Activate to Activate Delay Time) | tRRD_L (Activate to Activate Delay Time) | Timing | 6.400 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tRRD_S (Activate to Activate Delay Time) | tRRD_S (Activate to Activate Delay Time) | Timing | 5.300 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tFAW (Four Activate Window Time) | tFAW (Four Activate Window Time) | Timing | 30.000 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tRFC4 (Refresh Recovery Delay Time) | tRFC4 (Refresh Recovery Delay Time) | Timing | 260.000 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tRFC2 (Refresh Recovery Delay Time) | tRFC2 (Refresh Recovery Delay Time) | Timing | 350.000 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tRFC1 (Refresh Recovery Delay Time) | tRFC1 (Refresh Recovery Delay Time) | Timing | 550.000 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tRC (Active to Active/Refresh Delay Time) | tRC (Active to Active/Refresh Delay Time) | Timing | 45.750 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tRAS (Active to Precharge Delay Time) | tRAS (Active to Precharge Delay Time) | Timing | 32.000 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tRP (Row Precharge Delay Time) | tRP (Row Precharge Delay Time) | Timing | 13.750 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tRCD (RAS to CAS Delay Time) | tRCD (RAS to CAS Delay Time) | Timing | 13.750 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tAA (CAS Latency Time) | tAA (CAS Latency Time) | Timing | 13.750 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tCKAVGmax (Maximum Cycle Time) | tCKAVGmax (Maximum Cycle Time) | Timing | 1.600 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Timings/tCKAVGmin (Minimum Cycle Time) | tCKAVGmin (Minimum Cycle Time) | Timing | 0.625 ns
+/HQ/Samsung - M471A1G44CB0-CWE (#0)/Data/Capacity | Capacity | Data | 16.0 GB
+/HQ/Total Memory/Data/Memory Available | Memory Available | Data | 5.9 GB
+/HQ/Total Memory/Data/Memory Used | Memory Used | Data | 8.0 GB
+/HQ/Total Memory/Load/Memory | Memory | Load | 57.7 %
+/HQ/Virtual Memory/Data/Memory Available | Memory Available | Data | 3.5 GB
+/HQ/Virtual Memory/Data/Memory Used | Memory Used | Data | 13.9 GB
+/HQ/Virtual Memory/Load/Memory | Memory | Load | 80.0 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Factors/Core #8 | Core #8 | Factor | 43.500
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Factors/Core #7 | Core #7 | Factor | 19.333
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Factors/Core #6 | Core #6 | Factor | 19.333
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Factors/Core #5 | Core #5 | Factor | 19.333
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Factors/Core #4 | Core #4 | Factor | 19.333
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Factors/Core #3 | Core #3 | Factor | 43.500
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Factors/Core #2 | Core #2 | Factor | 43.500
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Factors/Core #1 | Core #1 | Factor | 43.500
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #16 | CPU Core #16 | Load | 17.2 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #15 | CPU Core #15 | Load | 23.4 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #14 | CPU Core #14 | Load | 35.9 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #13 | CPU Core #13 | Load | 21.9 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #12 | CPU Core #12 | Load | 28.1 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #11 | CPU Core #11 | Load | 26.6 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #10 | CPU Core #10 | Load | 17.2 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #9 | CPU Core #9 | Load | 10.9 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #8 | CPU Core #8 | Load | 7.8 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #7 | CPU Core #7 | Load | 9.4 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #6 | CPU Core #6 | Load | 3.1 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #5 | CPU Core #5 | Load | 7.8 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #4 | CPU Core #4 | Load | 4.7 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #3 | CPU Core #3 | Load | 14.1 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #2 | CPU Core #2 | Load | 6.3 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core #1 | CPU Core #1 | Load | 10.9 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Core Max | CPU Core Max | Load | 35.9 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Load/CPU Total | CPU Total | Load | 15.3 %
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Temperatures/Core (Tctl/Tdie) | Core (Tctl/Tdie) | Temperature | 47.4 °C
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #8 (Effective) | Core #8 (Effective) | Clock | 657.5 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #8 | Core #8 | Clock | 4342.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #7 (Effective) | Core #7 (Effective) | Clock | 922.5 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #7 | Core #7 | Clock | 1930.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #6 (Effective) | Core #6 (Effective) | Clock | 962.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #6 | Core #6 | Clock | 1930.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #5 (Effective) | Core #5 (Effective) | Clock | 621.5 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #5 | Core #5 | Clock | 1930.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #4 (Effective) | Core #4 (Effective) | Clock | 347.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #4 | Core #4 | Clock | 1930.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #3 (Effective) | Core #3 (Effective) | Clock | 127.5 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #3 | Core #3 | Clock | 4342.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #2 (Effective) | Core #2 (Effective) | Clock | 415.5 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #2 | Core #2 | Clock | 4342.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #1 (Effective) | Core #1 (Effective) | Clock | 323.5 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Core #1 | Core #1 | Clock | 4342.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Cores (Average Effective) | Cores (Average Effective) | Clock | 547.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Cores (Average) | Cores (Average) | Clock | 3136.0 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Clocks/Bus Speed | Bus Speed | Clock | 99.8 MHz
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Powers/Core #8 (SMU) | Core #8 (SMU) | Power | 1.1 W
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Powers/Core #7 (SMU) | Core #7 (SMU) | Power | 1.6 W
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Powers/Core #6 (SMU) | Core #6 (SMU) | Power | 2.0 W
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Powers/Core #5 (SMU) | Core #5 (SMU) | Power | 1.3 W
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Powers/Core #4 (SMU) | Core #4 (SMU) | Power | 0.8 W
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Powers/Core #3 (SMU) | Core #3 (SMU) | Power | 0.2 W
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Powers/Core #2 (SMU) | Core #2 (SMU) | Power | 0.9 W
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Powers/Core #1 (SMU) | Core #1 (SMU) | Power | 0.6 W
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Powers/Package | Package | Power | 9.0 W
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Voltages/Core #8 VID | Core #8 VID | Voltage | 1.294 V
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Voltages/Core #7 VID | Core #7 VID | Voltage | 1.294 V
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Voltages/Core #6 VID | Core #6 VID | Voltage | 1.294 V
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Voltages/Core #5 VID | Core #5 VID | Voltage | 1.294 V
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Voltages/Core #4 VID | Core #4 VID | Voltage | 1.325 V
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Voltages/Core #3 VID | Core #3 VID | Voltage | 1.325 V
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Voltages/Core #2 VID | Core #2 VID | Voltage | 1.325 V
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Voltages/Core #1 VID | Core #1 VID | Voltage | 1.325 V
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Voltages/SoC (SVI2 TFN) | SoC (SVI2 TFN) | Voltage | 1.550 V
+/HQ/AMD Ryzen 7 5700U with Radeon Graphics/Voltages/Core (SVI2 TFN) | Core (SVI2 TFN) | Voltage | 1.550 V
+/HQ/Lenovo LNVNB161216 | Lenovo LNVNB161216 |  | 

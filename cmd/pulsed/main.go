@@ -37,7 +37,7 @@ var version = "dev"
 
 func main() {
 	addr := flag.String("addr", "0.0.0.0:8420", "监听地址（2.4：默认 0.0.0.0:8420）")
-	provName := flag.String("provider", "auto", "auto | linux | mock（windows/replay 在 M2+）")
+	provName := flag.String("provider", "auto", "auto | windows | linux | mock | replay")
 	tok := flag.String("token", "", "访问 Token（默认随机生成并打印）")
 	interval := flag.Int("interval", 1000, "采集间隔 ms（100ms 高频可开关，5 章）")
 	nodeID := flag.String("node", "", "节点 ID（默认主机名）")

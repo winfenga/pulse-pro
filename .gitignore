@@ -2,4 +2,5 @@
 pulsed.exe
 *.exe
 data/
+data-win/
 *.log

@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"pulsepro/internal/model"
@@ -329,12 +328,7 @@ func (p *LinuxProvider) buildCaps() []model.CapabilityEntry {
 	add("power.process.estimate", model.Partial, 1000, true, false, "estimated",
 		"每进程能耗归因：CPU 占用 × 功耗模型，estimate=true（E.5）")
 	// M6 eBPF 下钻（附录 D.3 语义：逐项探测、缺失如实）
-	bpfNr := map[string]int{"amd64": 321, "arm64": 280}[runtime.GOARCH]
-	bpfOK := false
-	if bpfNr > 0 {
-		_, _, errno := syscall.Syscall(uintptr(bpfNr), 12, 0, 0) // BPF_PROG_GET_NEXT_ID 探针
-		bpfOK = errno != syscall.ENOSYS
-	}
+	bpfOK := bpfSyscallPresent() // BPF_PROG_GET_NEXT_ID 探针（平台分支见 bpf_syscall_*.go）
 	if bpfOK {
 		add("ebpf.syscall", model.Supported, 5000, false, false, "bpf(2)", "bpf syscall 在位（map/prog/ring 通路）")
 	} else {

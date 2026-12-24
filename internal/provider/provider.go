@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 
 	"pulsepro/internal/model"
 )
@@ -33,18 +34,25 @@ type Provider interface {
 	ProcessSamples(ctx context.Context) ([]model.Sample, error)
 }
 
-// New 工厂：auto 在 Linux 且有 /proc 时用 linux，否则 mock。
+// New 工厂：auto 按平台选（Windows → windows；Linux 且有 /proc → linux；否则 mock）。
 func New(name string, cfg Config) (Provider, error) {
 	if name == "" || name == "auto" {
-		if _, err := os.Stat("/proc/stat"); err == nil {
-			name = "linux"
-		} else {
-			name = "mock"
+		switch {
+		case runtime.GOOS == "windows":
+			name = "windows"
+		default:
+			if _, err := os.Stat("/proc/stat"); err == nil {
+				name = "linux"
+			} else {
+				name = "mock"
+			}
 		}
 	}
 	switch name {
 	case "linux":
 		return NewLinuxProvider(cfg), nil
+	case "windows":
+		return newWindowsProvider(cfg)
 	case "mock":
 		return NewMockProvider(cfg), nil
 	case "replay":
@@ -53,6 +61,6 @@ func New(name string, cfg Config) (Provider, error) {
 		}
 		return NewReplayProvider(cfg, cfg.SessionPath), nil
 	default:
-		panic("provider: unknown name " + name) // windows 在 M7 补齐
+		panic("provider: unknown name " + name)
 	}
 }

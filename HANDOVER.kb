@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-24 19:45 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-24 21:20 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -37,6 +37,7 @@
 | **§6.12 编辑器拖拽手验** | ✅ `?edtest=1` 合成 PointerEvent 走一遍：拖标题栏移 2 列吸附 1→3、拖角改 span 吸附 3→6、FX-05 spring=on、保存 v2 服务端落盘（colStart 3/colSpan 6/rowSpan 2）；`tools/edtest.sh`。真实鼠标手验仍建议浏览器过一遍（Edge 审批超时未实测） |
 | **M6 FX 特效层** | ✅ 2026-12-24 补做 FX-11 涟漪（350ms + ≤100ms 高频守卫）/ FX-13 拓扑流光（SMIL 恒速 70px/s + 节点同步脉冲）/ FX-15 热力 300ms 色过渡 / FX-16 大屏翻页（bigscreen 专属）/ FX-17 屏保平移（空闲 5min ≤2px/s + iframe 守卫）；**FX-01~17 全做**；`?fxdemo=1` 瞬态保持可见供截图；`?bigscreen=1` 大屏深链；存证 `docs/shot-verify-fx{11,13,15,16,17}-*.png` |
 | **§6.13③ 落盘库索引** | ✅ 关闭：分片索引 `idx-<base>.json`（key→[min,max]），Query 先查索引、无该键/区间不交整片跳过；`TestTDBShardIndex` 过 |
+| **M7 Windows provider** | ✅（2026-12-24）WindowsProvider 全量：PDH 标量 / WMI 性能计数器流（每核/每进程/GPU 引擎/磁盘/网卡）/ D3DKMT 探针 / LHM Remote Web（CPU 封装功耗·温度·时钟、GPU util）/ NVML 兜底 / 电池 + powercfg 健康度；Windows 原生实例 :8450 验证；存证 `docs/shot-verify-m7-windows-{light,dark,editor-game}.png`；细节 §5-M7、坑 21–27 |
 
 ---
 
@@ -89,6 +90,13 @@
 - 坑 18：`docker run img -token x` 会**覆盖整条 CMD**（丢 `-data /data`）→ 数据目录回落 `/home/pulse`（adduser -H 不建 home、非 root 无写权 → permission denied 仅内存环）→ Dockerfile `ENV HOME=/data` + `mkdir -p /data && chown pulse:pulse /data`
 - 坑 19：拓扑组件在 **bigscreen-layout**（b-topo）；game-layout 没有 topology（FX-13 机位别选错）
 - 坑 20：pwsh 双引号通道嵌套第三次复现（`\"`、`2>/dev/null`、python3 -c 全被截断）→ 复杂命令一律落 `tools/*.sh` 再 `wsl bash` 执行
+- 坑 21：`pdh.dll` 的 `PdhGetFormattedCounterValue` **无 W 后缀**（LazyProc 找 `...ValueW` 即 panic）；`PdhGetFormattedCounterArrayW` 存在
+- 坑 22：PDH 通配实例数组（`PdhGetFormattedCounterArrayW`）在本机返回 `PDH_NO_DATA(0xC0000BBd)`（English/AddCounter 都试）→ 每实例数据改走 **WMI 性能计数器流**：常驻 powershell 推 `Win32_PerfFormattedData_*` JSON 行（`internal/provider/perfstream_windows.go`，~0.7s 节拍，Go bufio 扫描）
+- 坑 23：LHM **0.9.6 的 web server 只在菜单 Changed 事件启动**（config `runWebServerMenuItem=True` 不自启；`--web-server` 是后续 PR）→ 必须点一次 Options → Remote Web Server → Run；重启后 config 写 False 再点一次即可（toggle parity）
+- 坑 24：LHM 菜单/下拉**吃不到真实输入**：`Shell_SystemDim`（Win11 dim 层）吞鼠标与键盘（`WindowFromPoint` 恒返回它；UIA MenuBar/MenuItem 也不暴露）→ 唯一可靠路径：`EnumWindows` 找 owner==main 且 class `WindowsForms10*` 的下拉 hwnd + `SendMessage WM_LBUTTONDOWN/UP`（相对坐标）；键盘 Alt/方向键/Enter 与坐标点击全部无效
+- 坑 25：LHM `/data.json` 是**树**（`{id,Text,Value(string 带单位),Min,Max,Type,Children}`），不是旧扁平分组；Value="49.4 °C" 需数值前缀解析（`lhm_windows.go` 的 `lhmNum`）
+- 坑 26：WinPS 5.1 UIA/PS 坑集：`-File` 脚本里 `TreeWalker::RawViewWalker` 静态属性回 null（交互命令里正常）；`$arr += $psobject` 报 op_Addition；双引号 `"$tag:"` 需 `${tag}:`；`for(){...} | Select` 需先存变量
+- 坑 27：DPI/前台：pwsh 5.1 是 DPI-unaware → `GetWindowRect`/`CopyFromScreen` 坐标是**逻辑空间**（本机 125%）；`SendMessage` 的 lParam 用接收窗客户坐标（同逻辑空间）；`PickerHost`（Windows 安全中心）topmost 常占 fg → 抢前台先最小化其他顶层窗再对 LHM min→restore
 
 ---
 
@@ -264,6 +272,14 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
   - 截图复现：`tools/shoot.sh` 重拍全部 `docs/shot-verify-*`（19:41）；口径核对一致 —— mock :8420 六卡全有值（CPU 功耗 52.4 W / GPU 功耗 10.9 W / CPU 温度 53.0 ℃ / GPU 温度 43.1 ℃）+ 双系列功耗/温度图 + 归因堆叠图例带真实历史；linux :8421 功耗/温度四卡「不可用」态 + 曲线「暂无数据」占位 + 告警条三级色（本机 :8421 触发 info 基线告警「CPU 占用 23.9% 偏离本机基线(>均值+3σ) 持续 4s」）
   - 未新增遗留：§6 清单与 §0 状态一致；坑 1–20 全部仍有效（本轮未撞新坑）
   - 下一大件：M7（Windows provider：PDH/ETW/WMI/D3DKMT/LHM）与 M8（安装包/服务/托盘），见 §8
+- **M7 Windows provider（2026-12-24 20:2x–21:1x，lead）**：用户口径「验证/存证走 Windows 原生」（pulsed.exe 在 Windows 跑；WSL 只交叉编译与兜底截图）
+  - 代码：`internal/provider/pdh_windows.go`（PDH 标量绑定）、`wmi_windows.go`（CIM 30s 缓存 + powercfg batteryreport XML + logman ETW 探测）、`perfstream_windows.go`（WMI 性能流常驻 powershell）、`d3dkmt_windows.go`、`lhm_windows.go`（0.9.6 树解析）、`windows.go`（WindowsProvider 汇总 + Capabilities 每次重建）、`bpf_syscall_{linux,windows}.go`、`internal/cluster/mdns_sock_{linux,windows}.go`；`provider.go` auto 按 runtime.GOOS
+  - Windows 实例：`pulsed.exe -addr 0.0.0.0:8450 -provider windows -token wintest -data ...\data-win`（**必须 0.0.0.0**；启动横幅 ~30s = WMI refresher 同步）；日志 `win-run.log|.err`
+  - 验证键（实测）：`cpu.total.util`/`cpu.core0..15.util`/`disk.*`/`net.<iface>`/`gpu.0.util`+engine 分组+`gpu.0.vram.*`（wmi-perf）、`process.*`、`battery.*`、`power.process.estimate`、**`power.cpu.package`/`cooling.cpu.temp_c`/`cpu.total.clock_mhz`/`gpu.0.util.lhm`（lhm）**；GPU 温度/风扇/功耗与 D3DKMT perf 如实 unsupported/partial
+  - LHM 启用存证链：`tools/lhm-menu23/25/31.ps1`（清场抢前台 → Alt→Right×2→Enter 开 Options → EnumWindows+SendMessage 点 Remote Web Server → 子菜单 Run）；`tools/lhm-sensors2.ps1` 导出传感器树带父链
+  - 截图存证：`docs/shot-verify-m7-windows-{light,dark,editor-game}.png`（21:15 重拍，亮色含 LHM 功耗 11.7W/温度 50.3℃、GPU 功耗不可用态）
+  - 修过的 bug（防复发）：① `PdhGetFormattedCounterValueW` LazyProc panic（坑 21）；② PDH 数组 NO_DATA（坑 22）；③ LHM web server 不随 config 自启（坑 23）；④ Shell_SystemDim 吞输入（坑 24）；⑤ data.json 树/带单位 Value（坑 25）；⑥ GPU 温度误匹配 CPU 节点名（5700U 硬件节点含 "Radeon Graphics"）→ GPU 温度只认 `Radeon(TM) Graphics` 父链
+  - 遗留见 §6.16；下一大件 M8（安装包/服务/托盘）
 
 ---
 
@@ -274,7 +290,7 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 3. 前端 KPI「整机功耗/最高温度」在 linux provider 下走「不可用」态（WSL 无 RAPL/hwmon）——**符合规范**，不是 bug
 4. ~~前端曲线只有 CPU 一张 + 进程表；堆叠归因图、面板编辑器未做~~ ✅ M4 面板编辑器 + M2 归因堆叠图已做；~~历史回看 UI 仍缺~~ ✅ M5 已做（总览页「历史回看」卡，环外回落落盘库并报 source/warnings）
 5. ~~SQLite 降采样未做~~ ✅ `internal/model/tdb.go`（NDJSON + 5min 聚合压实）已替代 SQLite（go.mod 保持零外部依赖）；~~mDNS/多机未做~~ ✅ M5 已做（`internal/cluster`）
-6. Windows provider（PDH/ETW/WMI/D3DKMT/LHM）未做（M7）；pulse-run/pulse-tee 未做（M11）
+6. ~~Windows provider（PDH/ETW/WMI/D3DKMT/LHM）未做（M7）~~ ✅ M7 已做（§5-M7）；pulse-run/pulse-tee 未做（M11）
 7. ~~浏览器截图验收~~ ✅ 已完成（§5，存证 docs/）
 8. ~~linux 进程 CPU% 启动瞬态 >100~~ ✅ M2 已修（改用每进程真实间隔 + 夹到 ncpu×100）
 9. KPI 6 卡 vs SRS 4.10 的 4 卡：用户口径覆盖，差异已记录在 §1；M4 面板编辑器需支持 6 卡布局
@@ -284,6 +300,7 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 13. **M2 新增遗留**：① WSL2 内无 libdrm/nvidia-smi → GPU 全 `unsupported`，需在原生 Linux 或 Windows（M7）验；② 电池 `power.watts` / `health.percent` / `time_to_empty.s` 是推导值（已标 `estimate=true` 或 partial）；③ 落盘库无索引，`Query` 线性扫文件（当前量级 OK，7 天全量回看需加天级索引）；④ 告警基线规则需 ≥`minSamples` 样本，启动前 30s 内不触发（如实跳过，不猜阈值）；⑤ `process.io.*` 用 `/proc/pid/io` 的 rchar/wchar（含页缓存读），非块层真实 IO
 14. **M5 遗留**：① `PollOnce` 用汇总节点自己的 token 拉对端——mdns/pull 节点 token 不同时 401 → 该节点指标为 null（如实；现三样全空跳过 Ingest，不造假 push 条目）；② mDNS 只做 browse + 通告（stdlib 实现），无权威应答/查询记录；③ 落盘库无索引同 #13③（M6 已加 idx）；④ 多机历史只有汇总节点侧的分钟桶（`Aggregator.Agg`，保留 3h），未与落盘库打通
 15. **M6 遗留**：① ~~FX-11/13/15/16/17 预留未做~~ ✅ 全做；~~FX-05 spring 需浏览器手验~~ ✅ edtest 验 spring=on（真实鼠标仍建议过一遍）；② ~~Docker 镜像未在 WSL 验~~ ✅ WSL docker.io + 镜像加速验过（坑 17/18）；③ ~~会话无保留期~~ ✅ `-session-keep-days`/`-session-max`；④ eBPF attach 类（tracepoint attach + ring buffer）待原生 Linux/Windows（WSL2 CONFIG_BPF_LSM 限制，附录 D.3）；⑤ replay provider 的 Processes 取「≤ 模拟时钟最近一份」，非逐拍精确对齐
+16. **M7 遗留**：① ETW attach 类（kernel-session trace）未做（仅 logman 会话探测）；② D3DKMT `OpenAdapterFromHdc` 成功但所有 perf 查询类型回 `0xC0000017`（本机驱动无 ADAPTERPERFDATA）→ GPU 温度/功耗/风扇指望 LHM，iGPU 无这些传感器时如实 unsupported；③ LHM web server 启用靠菜单点击（坑 23/24），无人值守机器需 `tools/lhm-menu31.ps1` 一键或换 LHM ≥0.9.7；④ WSL→Windows 连通加的 `~/.wslconfig`(mirrored) + 防火墙「PulsePro pulsed 8450」+ Hyper-V VM inbound/outbound Allow 规则保留中（用户可撤）；⑤ M8（安装包/服务/托盘）未做
 
 ---
 
@@ -317,7 +334,7 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 ```
 浏览器：`http://localhost:8420/?token=demo1234`（归因堆叠 + 多维进程表）、`http://localhost:8422/?token=demo1234`（三级告警条演示）。
 浏览器：`http://localhost:8423/?token=hubtok`（汇总节点：多机总览 + 分享链接）；`http://localhost:8430/?token=m6tok&fx=cinematic`（会话卡 + FX 特效层）；`http://localhost:8431/?token=m6rp`（replay 实例）。
-下一大件是 M7（Windows provider）与 M8（安装包/服务/托盘），见 §8。
+下一大件是 M8（安装包/服务/托盘），见 §8。
 
 ---
 
@@ -331,7 +348,8 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 | M4 | 拖拽面板编辑器 + 组件库 + 多布局 + 主题 + 视觉全量 | ✅（editor.js 九类库 + 4 套布局 + 亮/暗；flair 特效层见 §6.12） |
 | M5 | 多机汇集 + mDNS + 只读分享 + 大屏 | ✅（push/pull/mDNS 三源 + 只读分享 + 历史回看 UI + 大屏模式开关已有） |
 | M6 | eBPF 下钻 + 会话录制回放 + 打包发布 | ✅（eBPF 探测 + tracefs 计数；attach 类待原生；Dockerfile/Makefile/install 就绪，镜像待有 docker 验） |
-| M7/M8 | WindowsProvider + 安装包/服务/托盘 | ⬜（install.sh/systemd 已铺路） |
+| M7 | WindowsProvider（PDH/ETW/WMI/D3DKMT/LHM） | ✅（§5-M7；ETW attach 类与 D3DKMT perf 如实遗留 §6.16） |
+| M8 | 安装包/服务/托盘 | ⬜（install.sh/systemd 已铺路） |
 | M9/M10 | 14 类组件 + embed 探测降级 + 本地壳多视图 | ⬜ |
 | M11/M12 | pulse-run/pulse-tee + cast 协议与面板 | ⬜ |
 | M13/M14 | Agent 快照层 ✅ 骨架 + MCP 工具集 | 🔶 骨架 |

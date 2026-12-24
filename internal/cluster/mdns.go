@@ -14,7 +14,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unsafe"
 )
 
 const mdnsAddr = "224.0.0.251:5353"
@@ -83,7 +82,7 @@ func (m *MDNSBrowse) Run(ctx <-chan struct{}, repeat time.Duration) {
 	lc := net.ListenConfig{Control: func(network, address string, c syscall.RawConn) error {
 		var serr error
 		c.Control(func(fd uintptr) {
-			serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
+			serr = setsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
 		})
 		return serr
 	}}
@@ -106,8 +105,8 @@ func (m *MDNSBrowse) Run(ctx <-chan struct{}, repeat time.Duration) {
 		sc, serr := uc.SyscallConn()
 		if serr == nil {
 			sc.Control(func(fd uintptr) {
-				syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
-				syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_MULTICAST_LOOP, 1)
+				setsockoptInt(fd, syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
+				setsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_MULTICAST_LOOP, 1)
 			})
 		}
 		// 加组：每个非回环 IPv4 接口发一次 IP_ADD_MEMBERSHIP
@@ -127,9 +126,7 @@ func (m *MDNSBrowse) Run(ctx <-chan struct{}, repeat time.Duration) {
 				copy(mreq.iface[:], ipn.IP.To4())
 				if sc != nil {
 					sc.Control(func(fd uintptr) {
-						syscall.Syscall6(syscall.SYS_SETSOCKOPT, fd, syscall.IPPROTO_IP,
-							syscall.IP_ADD_MEMBERSHIP, uintptr(unsafe.Pointer(&mreq)),
-							uintptr(unsafe.Sizeof(mreq)), 0)
+						ipAddMembership(fd, &mreq)
 					})
 				}
 			}

@@ -1,0 +1,180 @@
+﻿leaves: 179
+[Remaining Capacity] v=38150 mWh min=38150 mWh max=38150 mWh type=Energy hw=
+[Fully-Charged Capacity] v=39920 mWh min=39920 mWh max=39920 mWh type=Energy hw=
+[Designed Capacity] v=42000 mWh min=42000 mWh max=42000 mWh type=Energy hw=
+[Degradation Level] v=5.0 % min=5.0 % max=5.0 % type=Level hw=
+[Charge Level] v=95.6 % min=95.6 % max=95.6 % type=Level hw=
+[Charge/Discharge Rate] v=0.0 W min=0.0 W max=0.0 W type=Power hw=
+[Charge/Discharge Current] v=0.000 A min=0.000 A max=0.000 A type=Current hw=
+[Voltage] v=12.046 V min=12.045 V max=12.047 V type=Voltage hw=
+[Download Speed] v=0.0 KB/s min=0.0 KB/s max=0.0 KB/s type=Throughput hw=
+[Upload Speed] v=0.0 KB/s min=0.0 KB/s max=0.0 KB/s type=Throughput hw=
+[Data Downloaded] v=0.0 GB min=0.0 GB max=0.0 GB type=Data hw=
+[Data Uploaded] v=0.0 GB min=0.0 GB max=0.0 GB type=Data hw=
+[Network Utilization] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[Download Speed] v=0.0 KB/s min=0.0 KB/s max=0.0 KB/s type=Throughput hw=
+[Upload Speed] v=0.0 KB/s min=0.0 KB/s max=0.0 KB/s type=Throughput hw=
+[Data Downloaded] v=0.0 GB min=0.0 GB max=0.0 GB type=Data hw=
+[Data Uploaded] v=0.0 GB min=0.0 GB max=0.0 GB type=Data hw=
+[Network Utilization] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[Download Speed] v=0.0 KB/s min=0.0 KB/s max=0.0 KB/s type=Throughput hw=
+[Upload Speed] v=0.0 KB/s min=0.0 KB/s max=0.0 KB/s type=Throughput hw=
+[Data Downloaded] v=0.0 GB min=0.0 GB max=0.0 GB type=Data hw=
+[Data Uploaded] v=0.0 GB min=0.0 GB max=0.0 GB type=Data hw=
+[Network Utilization] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[Download Speed] v=0.0 KB/s min=0.0 KB/s max=0.0 KB/s type=Throughput hw=
+[Upload Speed] v=0.0 KB/s min=0.0 KB/s max=0.0 KB/s type=Throughput hw=
+[Data Downloaded] v=0.0 GB min=0.0 GB max=0.0 GB type=Data hw=
+[Data Uploaded] v=0.0 GB min=0.0 GB max=0.0 GB type=Data hw=
+[Network Utilization] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[Download Speed] v=8.8 KB/s min=0.0 KB/s max=472.3 KB/s type=Throughput hw=
+[Upload Speed] v=15.3 KB/s min=0.0 KB/s max=5.1 MB/s type=Throughput hw=
+[Data Downloaded] v=3.0 GB min=3.0 GB max=3.0 GB type=Data hw=
+[Data Uploaded] v=2.5 GB min=2.3 GB max=2.5 GB type=Data hw=
+[Network Utilization] v=0.0 % min=0.0 % max=7.8 % type=Load hw=
+[Download Speed] v=0.0 KB/s min=0.0 KB/s max=0.0 KB/s type=Throughput hw=
+[Upload Speed] v=0.0 KB/s min=0.0 KB/s max=0.5 KB/s type=Throughput hw=
+[Data Downloaded] v=0.1 GB min=0.1 GB max=0.1 GB type=Data hw=
+[Data Uploaded] v=1.8 GB min=1.8 GB max=1.8 GB type=Data hw=
+[Network Utilization] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[Download Speed] v=5.8 KB/s min=0.0 KB/s max=254.6 KB/s type=Throughput hw=
+[Upload Speed] v=0.3 KB/s min=0.0 KB/s max=4.7 MB/s type=Throughput hw=
+[Data Downloaded] v=0.5 GB min=0.5 GB max=0.5 GB type=Data hw=
+[Data Uploaded] v=1.5 GB min=1.3 GB max=1.5 GB type=Data hw=
+[Network Utilization] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[Write Rate] v=794.3 KB/s min=0.0 KB/s max=85.2 MB/s type=Throughput hw=
+[Read Rate] v=63.9 KB/s min=0.0 KB/s max=41.7 MB/s type=Throughput hw=
+[Total Space] v=512.1 GB min=512.1 GB max=512.1 GB type=Data hw=
+[Free Space] v=326.1 GB min=325.8 GB max=326.2 GB type=Data hw=
+[Data Written] v=11216.0 GB min=0.0 GB max=11216.0 GB type=Data hw=
+[Data Read] v=15632.0 GB min=0.0 GB max=15632.0 GB type=Data hw=
+[Power On Hours] v=2990.000 min=0.000 max=2990.000 type=Factor hw=
+[Power On Count] v=1053.000 min=0.000 max=1053.000 type=Factor hw=
+[Percentage Used] v=3.0 % min=0.0 % max=3.0 % type=Level hw=
+[Available Spare Threshold] v=10.0 % min=0.0 % max=10.0 % type=Level hw=
+[Available Spare] v=100.0 % min=0.0 % max=100.0 % type=Level hw=
+[Life] v=97.0 % min=0.0 % max=97.0 % type=Level hw=
+[Total Activity] v=2.1 % min=0.0 % max=100.0 % type=Load hw=
+[Write Activity] v=1.4 % min=0.0 % max=30.0 % type=Load hw=
+[Read Activity] v=0.0 % min=0.0 % max=100.0 % type=Load hw=
+[Used Space] v=36.3 % min=36.3 % max=36.4 % type=Load hw=
+[Critical Temperature] v=82.0 °C min=0.0 °C max=82.0 °C type=Temperature hw=
+[Warning Temperature] v=79.0 °C min=0.0 °C max=79.0 °C type=Temperature hw=
+[Temperature #2] v=33.9 °C min=0.0 °C max=42.9 °C type=Temperature hw=
+[Temperature #1] v=26.9 °C min=0.0 °C max=29.9 °C type=Temperature hw=
+[Composite Temperature] v=27.0 °C min=0.0 °C max=30.0 °C type=Temperature hw=
+[D3D Shared Memory Total] v=7090.7 MB min=7090.7 MB max=7090.7 MB type=SmallData hw=
+[D3D Shared Memory Free] v=6922.7 MB min=6903.2 MB max=6922.7 MB type=SmallData hw=
+[D3D Shared Memory Used] v=168.0 MB min=168.0 MB max=187.5 MB type=SmallData hw=
+[D3D Dedicated Memory Total] v=2031.6 MB min=2031.6 MB max=2031.6 MB type=SmallData hw=
+[D3D Dedicated Memory Free] v=1393.4 MB min=1380.0 MB max=1399.1 MB type=SmallData hw=
+[D3D Dedicated Memory Used] v=638.2 MB min=632.5 MB max=651.5 MB type=SmallData hw=
+[GPU Memory Total] v=2048.0 MB min=2048.0 MB max=2048.0 MB type=SmallData hw=
+[GPU Memory Free] v=1410.0 MB min=1397.0 MB max=1416.0 MB type=SmallData hw=
+[GPU Memory Used] v=638.0 MB min=632.0 MB max=651.0 MB type=SmallData hw=
+[Fullscreen FPS] v=-1.000 min=-1.000 max=-1.000 type=Factor hw=
+[D3D Video JPEG] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[D3D Video Decode 1] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[D3D Video Codec 0] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[D3D Timer 0] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[D3D Security 1] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[D3D High Priority Compute] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[D3D High Priority 3D] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[D3D Copy] v=0.1 % min=0.0 % max=0.5 % type=Load hw=
+[D3D Compute 1] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[D3D Compute 0] v=0.0 % min=0.0 % max=0.0 % type=Load hw=
+[D3D 3D] v=0.3 % min=0.0 % max=24.7 % type=Load hw=
+[GPU Core] v=0.0 % min=0.0 % max=12.0 % type=Load hw=
+[GPU Memory] v=1200.0 MHz min=400.0 MHz max=1200.0 MHz type=Clock hw=
+[GPU Core] v=200.0 MHz min=200.0 MHz max=1900.0 MHz type=Clock hw=
+[GPU Core] v=0.004 V min=0.004 V max=0.004 V type=Voltage hw=
+[tWTR_L (Write to Read Time)] v=7.500 ns min=7.500 ns max=7.500 ns type=Timing hw=
+[tWTR_S (Write to Read Time)] v=2.500 ns min=2.500 ns max=2.500 ns type=Timing hw=
+[tWR (Write Recovery Time)] v=15.000 ns min=15.000 ns max=15.000 ns type=Timing hw=
+[tCCD_L (CAS to CAS Delay Time)] v=5.000 ns min=5.000 ns max=5.000 ns type=Timing hw=
+[tRRD_L (Activate to Activate Delay Time)] v=6.400 ns min=6.400 ns max=6.400 ns type=Timing hw=
+[tRRD_S (Activate to Activate Delay Time)] v=5.300 ns min=5.300 ns max=5.300 ns type=Timing hw=
+[tFAW (Four Activate Window Time)] v=30.000 ns min=30.000 ns max=30.000 ns type=Timing hw=
+[tRFC4 (Refresh Recovery Delay Time)] v=260.000 ns min=260.000 ns max=260.000 ns type=Timing hw=
+[tRFC2 (Refresh Recovery Delay Time)] v=350.000 ns min=350.000 ns max=350.000 ns type=Timing hw=
+[tRFC1 (Refresh Recovery Delay Time)] v=550.000 ns min=550.000 ns max=550.000 ns type=Timing hw=
+[tRC (Active to Active/Refresh Delay Time)] v=45.750 ns min=45.750 ns max=45.750 ns type=Timing hw=
+[tRAS (Active to Precharge Delay Time)] v=32.000 ns min=32.000 ns max=32.000 ns type=Timing hw=
+[tRP (Row Precharge Delay Time)] v=13.750 ns min=13.750 ns max=13.750 ns type=Timing hw=
+[tRCD (RAS to CAS Delay Time)] v=13.750 ns min=13.750 ns max=13.750 ns type=Timing hw=
+[tAA (CAS Latency Time)] v=13.750 ns min=13.750 ns max=13.750 ns type=Timing hw=
+[tCKAVGmax (Maximum Cycle Time)] v=1.600 ns min=1.600 ns max=1.600 ns type=Timing hw=
+[tCKAVGmin (Minimum Cycle Time)] v=0.625 ns min=0.625 ns max=0.625 ns type=Timing hw=
+[Capacity] v=16.0 GB min=16.0 GB max=16.0 GB type=Data hw=
+[Memory Available] v=5.8 GB min=3.9 GB max=5.9 GB type=Data hw=
+[Memory Used] v=8.1 GB min=7.9 GB max=10.0 GB type=Data hw=
+[Memory] v=58.2 % min=57.1 % max=72.1 % type=Load hw=
+[Memory Available] v=3.3 GB min=1.5 GB max=3.6 GB type=Data hw=
+[Memory Used] v=14.0 GB min=13.7 GB max=15.8 GB type=Data hw=
+[Memory] v=80.7 % min=79.0 % max=91.1 % type=Load hw=
+[Core #8] v=17.778 min=11.000 max=43.500 type=Factor hw=
+[Core #7] v=40.000 min=14.000 max=43.500 type=Factor hw=
+[Core #6] v=43.500 min=14.000 max=43.500 type=Factor hw=
+[Core #5] v=19.333 min=11.000 max=43.500 type=Factor hw=
+[Core #4] v=19.333 min=11.000 max=43.500 type=Factor hw=
+[Core #3] v=43.500 min=14.143 max=43.500 type=Factor hw=
+[Core #2] v=19.333 min=11.000 max=43.500 type=Factor hw=
+[Core #1] v=19.333 min=14.143 max=43.500 type=Factor hw=
+[CPU Core #16] v=32.8 % min=0.0 % max=66.7 % type=Load hw=
+[CPU Core #15] v=32.8 % min=1.5 % max=71.4 % type=Load hw=
+[CPU Core #14] v=26.6 % min=1.5 % max=65.1 % type=Load hw=
+[CPU Core #13] v=25.0 % min=1.6 % max=66.7 % type=Load hw=
+[CPU Core #12] v=34.4 % min=0.0 % max=49.2 % type=Load hw=
+[CPU Core #11] v=42.2 % min=0.0 % max=54.0 % type=Load hw=
+[CPU Core #10] v=21.9 % min=0.0 % max=54.0 % type=Load hw=
+[CPU Core #9] v=14.1 % min=0.0 % max=52.4 % type=Load hw=
+[CPU Core #8] v=4.7 % min=0.0 % max=48.4 % type=Load hw=
+[CPU Core #7] v=18.8 % min=0.0 % max=48.4 % type=Load hw=
+[CPU Core #6] v=17.2 % min=0.0 % max=40.6 % type=Load hw=
+[CPU Core #5] v=18.8 % min=0.0 % max=45.3 % type=Load hw=
+[CPU Core #4] v=21.9 % min=0.0 % max=45.3 % type=Load hw=
+[CPU Core #3] v=14.1 % min=0.0 % max=42.2 % type=Load hw=
+[CPU Core #2] v=6.3 % min=0.0 % max=31.8 % type=Load hw=
+[CPU Core #1] v=15.6 % min=3.1 % max=90.0 % type=Load hw=
+[CPU Core Max] v=42.2 % min=10.9 % max=90.0 % type=Load hw=
+[CPU Total] v=21.7 % min=4.0 % max=46.9 % type=Load hw=
+[Core (Tctl/Tdie)] v=49.4 °C min=41.3 °C max=59.6 °C type=Temperature hw=
+[Core #8 (Effective)] v=1497.5 MHz min=0.0 MHz max=2508.0 MHz type=Clock hw=
+[Core #8] v=1774.0 MHz min=1098.0 MHz max=4342.0 MHz type=Clock hw=
+[Core #7 (Effective)] v=995.0 MHz min=0.0 MHz max=2385.5 MHz type=Clock hw=
+[Core #7] v=3992.0 MHz min=1397.0 MHz max=4342.0 MHz type=Clock hw=
+[Core #6 (Effective)] v=1609.0 MHz min=0.0 MHz max=1995.5 MHz type=Clock hw=
+[Core #6] v=4342.0 MHz min=1397.0 MHz max=4342.0 MHz type=Clock hw=
+[Core #5 (Effective)] v=629.5 MHz min=0.0 MHz max=1836.5 MHz type=Clock hw=
+[Core #5] v=1930.0 MHz min=1098.0 MHz max=4342.0 MHz type=Clock hw=
+[Core #4 (Effective)] v=512.5 MHz min=0.0 MHz max=1837.0 MHz type=Clock hw=
+[Core #4] v=1930.0 MHz min=1098.0 MHz max=4342.0 MHz type=Clock hw=
+[Core #3 (Effective)] v=793.5 MHz min=0.0 MHz max=1783.5 MHz type=Clock hw=
+[Core #3] v=4342.0 MHz min=1412.0 MHz max=4342.0 MHz type=Clock hw=
+[Core #2 (Effective)] v=566.0 MHz min=0.0 MHz max=1705.5 MHz type=Clock hw=
+[Core #2] v=1930.0 MHz min=1098.0 MHz max=4342.0 MHz type=Clock hw=
+[Core #1 (Effective)] v=250.0 MHz min=0.0 MHz max=1148.5 MHz type=Clock hw=
+[Core #1] v=1930.0 MHz min=1412.0 MHz max=4342.0 MHz type=Clock hw=
+[Cores (Average Effective)] v=857.0 MHz min=0.0 MHz max=1666.0 MHz type=Clock hw=
+[Cores (Average)] v=2771.0 MHz min=0.0 MHz max=4101.0 MHz type=Clock hw=
+[Bus Speed] v=99.8 MHz min=99.8 MHz max=99.8 MHz type=Clock hw=
+[Core #8 (SMU)] v=3.0 W min=0.2 W max=4.7 W type=Power hw=
+[Core #7 (SMU)] v=1.9 W min=0.1 W max=4.4 W type=Power hw=
+[Core #6 (SMU)] v=2.9 W min=0.1 W max=3.6 W type=Power hw=
+[Core #5 (SMU)] v=1.3 W min=0.1 W max=2.7 W type=Power hw=
+[Core #4 (SMU)] v=1.0 W min=0.0 W max=3.4 W type=Power hw=
+[Core #3 (SMU)] v=1.5 W min=0.0 W max=3.6 W type=Power hw=
+[Core #2 (SMU)] v=1.0 W min=0.1 W max=3.2 W type=Power hw=
+[Core #1 (SMU)] v=0.5 W min=0.1 W max=1.5 W type=Power hw=
+[Package] v=13.7 W min=3.1 W max=14.9 W type=Power hw=
+[Core #8 VID] v=1.300 V min=0.663 V max=1.331 V type=Voltage hw=
+[Core #7 VID] v=1.300 V min=0.663 V max=1.325 V type=Voltage hw=
+[Core #6 VID] v=1.306 V min=0.663 V max=1.331 V type=Voltage hw=
+[Core #5 VID] v=1.306 V min=0.663 V max=1.331 V type=Voltage hw=
+[Core #4 VID] v=1.306 V min=0.663 V max=1.325 V type=Voltage hw=
+[Core #3 VID] v=1.306 V min=0.663 V max=1.325 V type=Voltage hw=
+[Core #2 VID] v=1.306 V min=0.663 V max=1.325 V type=Voltage hw=
+[Core #1 VID] v=1.306 V min=0.663 V max=1.325 V type=Voltage hw=
+[SoC (SVI2 TFN)] v=1.550 V min=1.550 V max=1.550 V type=Voltage hw=
+[Core (SVI2 TFN)] v=1.550 V min=1.550 V max=1.550 V type=Voltage hw=
+[Lenovo LNVNB161216] v= min= max= type= hw=/motherboard
