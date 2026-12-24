@@ -32,6 +32,9 @@ func dbgMain(format string, v ...any) {
 
 var debugFlag bool
 
+// version 构建期注入：-ldflags "-X main.version=v1.0.0"（Makefile / Dockerfile 用）。
+var version = "dev"
+
 func main() {
 	addr := flag.String("addr", "0.0.0.0:8420", "监听地址（2.4：默认 0.0.0.0:8420）")
 	provName := flag.String("provider", "auto", "auto | linux | mock（windows/replay 在 M2+）")
@@ -48,6 +51,8 @@ func main() {
 	peerToken := flag.String("peer-token", "", "汇总节点 Token（默认同 -token）")
 	mdnsOn := flag.Bool("mdns", true, "mDNS 发现同网段 pulsed（_pulse._tcp.local，2.6；尽力而为）")
 	mdnsEvery := flag.Int("mdns-every", 30, "mDNS 重查询间隔（秒）")
+	recordOn := flag.Bool("record", true, "会话录制（M6 / G.1 /api/v1/sessions；关则不写 sessions/）")
+	sessionPath := flag.String("session", "", "replay provider 的会话文件（-provider replay 用；默认取最新）")
 	flag.Parse()
 
 	if *nodeID == "" {
@@ -73,7 +78,11 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	prov, err := provider.New(*provName, provider.Config{NodeID: *nodeID, IntervalMs: *interval})
+	if *provName == "replay" && *sessionPath == "" {
+		*sessionPath = provider.LatestSessionFile(filepath.Join(*dataDir, "sessions"))
+	}
+	prov, err := provider.New(*provName, provider.Config{NodeID: *nodeID, IntervalMs: *interval,
+		SessionPath: *sessionPath})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -105,7 +114,16 @@ func main() {
 	}
 	engine := alerts.New(rules, *dataDir)
 	agg := cluster.NewAggregator(*nodeID, *tok, hub)
-	srv := server.New(prov, store, hub, *tok, *nodeID, *dataDir, tdb, engine, agg)
+	var rec *model.Sessions
+	if *recordOn {
+		r, err := model.NewSessions(filepath.Join(*dataDir, "sessions"), *nodeID, prov.Platform(), int64(*interval))
+		if err != nil {
+			log.Printf("sessions: %v（继续，不录制）", err)
+		} else {
+			rec = r
+		}
+	}
+	srv := server.New(prov, store, hub, *tok, *nodeID, *dataDir, tdb, engine, agg, rec)
 	server.SetDebug(*debug)
 
 	// 采集循环：Collect + Processes + ProcessSamples -> Store(发号) -> Hub 广播。
@@ -115,8 +133,10 @@ func main() {
 		if err != nil {
 			log.Printf("collect: %v", err)
 		}
-		if procs, err := prov.Processes(ctx); err == nil {
-			store.SetProcesses(procs)
+		var procs []model.ProcessInfo
+		if ps, err := prov.Processes(ctx); err == nil {
+			procs = ps
+			store.SetProcesses(ps)
 		}
 		if ps, err := prov.ProcessSamples(ctx); err == nil {
 			samples = append(samples, ps...)
@@ -125,6 +145,14 @@ func main() {
 		hub.BroadcastSamples(assigned)
 		if tdb != nil {
 			tdb.Append(assigned)
+		}
+		if rec != nil {
+			var ac *int
+			if engine != nil {
+				c := len(engine.Active())
+				ac = &c
+			}
+			rec.Append(assigned, procs, ac)
 		}
 		if engine != nil {
 			if evs := engine.Evaluate(store); len(evs) > 0 {
@@ -219,6 +247,7 @@ func main() {
 	lanIP := lanAddress()
 	fmt.Println("──────────────────────────────────────────────")
 	fmt.Println(" Pulse Pro · pulsed")
+	fmt.Printf("  version    : %s\n", version)
 	fmt.Printf("  provider   : %s (%s)\n", prov.Name(), prov.Platform())
 	fmt.Printf("  node       : %s\n", *nodeID)
 	fmt.Printf("  kernel     : %s\n", caps.Kernel)
@@ -234,6 +263,9 @@ func main() {
 	}
 	if *mdnsOn {
 		fmt.Printf("  mdns       : _pulse._tcp.local（每 %ds 重查询）\n", *mdnsEvery)
+	}
+	if rec != nil {
+		fmt.Printf("  sessions   : %s（/api/v1/sessions）\n", filepath.Join(*dataDir, "sessions"))
 	}
 	fmt.Println("──────────────────────────────────────────────")
 

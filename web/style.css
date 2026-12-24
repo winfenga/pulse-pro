@@ -291,3 +291,65 @@ body.editing #sec-capabilities, body.editing #sec-agent { display: none; }
 .ed-log .warn { color: var(--status-warn); }
 .ed-log .danger { color: var(--status-danger); }
 .ed-topo { width: 100%; height: 100%; }
+
+/* ── F 附录 FX 特效层（M6 / F.3 F.4 F.6）──
+   档位：html[data-fx=off|subtle|cinematic]；overrides 见 app.js fxOn。
+   护栏：背景层 opacity 上限、粒子 ≤120/≤2px、扫描线 ≤.05、30fps 上限（F.3）。 */
+#fx-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+.topbar, .shell { position: relative; z-index: 1; }
+
+/* FX-02 卡片进场 fadeInUp（opacity 0→1 + translateY 24→0，延迟 .1s + index×.06s） */
+[data-fx="subtle"] .card, [data-fx="subtle"] .kpi-card,
+[data-fx="cinematic"] .card, [data-fx="cinematic"] .kpi-card {
+  animation: fx-fade-in-up .5s cubic-bezier(.4, 0, .2, 1) backwards;
+  animation-delay: calc(.1s + var(--fx-i, 0) * .06s);
+}
+@keyframes fx-fade-in-up {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* FX-09 主标题 shimmer 扫光（4s 循环，仅 .product） */
+[data-fx="cinematic"] .product { position: relative; overflow: hidden; display: inline-block; }
+[data-fx="cinematic"] .product::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, .35) 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: fx-shimmer 4s linear infinite;
+}
+@keyframes fx-shimmer { to { transform: translateX(100%); } }
+
+/* FX-07 极光渐变漂移（Cinematic；明度不超卡片背景） */
+[data-fx="cinematic"] .content::before {
+  content: ""; position: fixed; inset: -20%; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(40% 30% at 30% 20%, rgba(51, 187, 238, .10), transparent 70%),
+    radial-gradient(35% 30% at 75% 70%, rgba(68, 170, 153, .08), transparent 70%);
+  animation: fx-aurora 10s ease-in-out infinite alternate;
+}
+@keyframes fx-aurora {
+  from { transform: translate3d(-2%, -1%, 0) scale(1); }
+  to { transform: translate3d(2%, 1%, 0) scale(1.05); }
+}
+
+/* FX-14 KPI 边缘呼吸辉光（随状态色 3s；仅 1–2px 外发光） */
+[data-fx="cinematic"] .kpi-card { animation: fx-breathe 3s ease-in-out infinite; }
+@keyframes fx-breathe {
+  0%, 100% { box-shadow: 0 0 0 rgba(51, 187, 238, 0); }
+  50% { box-shadow: 0 0 6px 1px rgba(51, 187, 238, .30); }
+}
+[data-fx="cinematic"] .kpi-card[style*="status-danger"], [data-fx="cinematic"] .kpi-card.danger {
+  animation-duration: 2s;
+}
+
+/* FX-04 toast 模糊进场（slide + blur 6px→0，200ms；堆叠 gap 8px） */
+#fx-toast { position: fixed; top: 64px; right: 16px; z-index: 50; display: flex; flex-direction: column; gap: 8px; }
+.fx-toast-item {
+  background: var(--bg-card, #141A28); border: 1px solid var(--border-subtle, #242C3D);
+  border-radius: 8px; padding: 8px 12px; font-size: 12px; color: var(--text-primary, #E6EAF2);
+  animation: fx-toast-in .2s ease-out;
+}
+@keyframes fx-toast-in {
+  from { opacity: 0; transform: translateY(-6px); filter: blur(6px); }
+  to { opacity: 1; transform: none; filter: blur(0); }
+}

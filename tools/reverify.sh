@@ -41,6 +41,13 @@ curl -s -o /dev/null -w 'ingest POST %{http_code}\n' -X POST "http://127.0.0.1:8
   -H 'Content-Type: application/json' \
   -d '{"nodeId":"rv-node","platform":"linux","samples":[{"ts":1,"metricKey":"cpu.total.util","value":1.0,"unit":"%","quality":"available","source":"proc"}]}' -m 5
 
+echo "== M6 端点 =="
+curl -s -o /tmp/rv5.out -w 'sessions GET %{http_code}\n' "http://127.0.0.1:8420/api/v1/sessions?token=demo1234" -m 5
+SID=$(curl -s -X POST "http://127.0.0.1:8420/api/v1/sessions?token=demo1234" -d '{}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["current"])')
+curl -s -o /dev/null -w 'sessions replay %{http_code}\n' "http://127.0.0.1:8420/api/v1/sessions/replay?token=demo1234&id=$SID" -m 5
+curl -s -o /dev/null -w 'sessions DEL %{http_code}\n' -X DELETE "http://127.0.0.1:8420/api/v1/sessions?token=demo1234&id=$SID" -m 5
+curl -s "http://127.0.0.1:8421/api/v1/capabilities?token=wsltest" | python3 -c 'import sys,json;print("ebpf caps:",[(e["metricKey"],e["support"]) for e in json.load(sys.stdin)["entries"] if e["metricKey"].startswith("ebpf")])'
+
 echo "== layouts POST/DELETE roundtrip =="
 curl -s -o /dev/null -w 'POST %{http_code}\n' -X POST "http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=rv-test" -d @"$D/tools/m4-body.json" -m 5
 # 回读用文件名（data: 前缀只用于页面 ?layout=data:<name>.json）

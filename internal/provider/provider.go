@@ -5,14 +5,16 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"os"
 
 	"pulsepro/internal/model"
 )
 
 type Config struct {
-	NodeID     string
-	IntervalMs int
+	NodeID      string
+	IntervalMs  int
+	SessionPath string // replay：会话 NDJSON 文件（M6）
 }
 
 // Provider 是所有平台实现的统一签名（G.3 的语言无关契约的 Go 表达）。
@@ -45,7 +47,12 @@ func New(name string, cfg Config) (Provider, error) {
 		return NewLinuxProvider(cfg), nil
 	case "mock":
 		return NewMockProvider(cfg), nil
+	case "replay":
+		if cfg.SessionPath == "" {
+			return nil, fmt.Errorf("provider replay: 需要会话文件（-session）")
+		}
+		return NewReplayProvider(cfg, cfg.SessionPath), nil
 	default:
-		panic("provider: unknown name " + name) // windows/replay 在后续里程碑补齐
+		panic("provider: unknown name " + name) // windows 在 M7 补齐
 	}
 }

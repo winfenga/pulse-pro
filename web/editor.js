@@ -344,7 +344,9 @@
       const sx = ev.clientX, sy = ev.clientY;
       const c0 = c.position.colStart, r0 = c.position.row;
       let cs = c0, rs = r0;
+      let rawX = 0, rawY = 0;
       const move = (e) => {
+        rawX = e.clientX - sx; rawY = e.clientY - sy;
         cs = Math.min(12 - c.position.colSpan + 1, Math.max(1, c0 + Math.round((e.clientX - sx) / pitchX)));
         rs = Math.max(1, r0 + Math.round((e.clientY - sy) / pitchY));
         el.style.gridColumn = `${cs} / span ${c.position.colSpan}`;
@@ -355,6 +357,9 @@
         window.removeEventListener("pointerup", up);
         c.position.colStart = cs; c.position.row = rs;
         renderCanvas();
+        // FX-05（F.3）：spring 落位（transform 位移回弹，不触发布局重排）
+        const nel = document.querySelector('#ed-canvas [data-id="' + c.id + '"]');
+        if (window.PP) PP.fxSpring(nel, rawX - (cs - c0) * pitchX, rawY - (rs - r0) * pitchY);
       };
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);
@@ -369,7 +374,9 @@
       let ns = sp0, nr = rp0;
       const allowed = ed.layout.grid?.spanAllowed || [3, 4, 6, 8, 12];
       const snapSpan = (v) => allowed.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a, allowed[0]);
+      let rawX = 0, rawY = 0;
       const move = (e) => {
+        rawX = e.clientX - sx; rawY = e.clientY - sy;
         ns = Math.max(1, Math.min(13 - c.position.colStart, snapSpan(sp0 + Math.round((e.clientX - sx) / pitchX))));
         nr = Math.max(1, rp0 + Math.round((e.clientY - sy) / pitchY));
         el.style.gridColumn = `${c.position.colStart} / span ${ns}`;
@@ -380,6 +387,8 @@
         window.removeEventListener("pointerup", up);
         c.position.colSpan = ns; c.position.rowSpan = nr;
         renderCanvas();
+        const nel = document.querySelector('#ed-canvas [data-id="' + c.id + '"]');
+        if (window.PP) PP.fxSpring(nel, rawX - (ns - sp0) * pitchX, rawY - (nr - rp0) * pitchY);
       };
       window.addEventListener("pointermove", move);
       window.addEventListener("pointerup", up);

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"pulsepro/internal/model"
@@ -42,6 +43,8 @@ type LinuxProvider struct {
 	lastProcCPU    map[int]float64
 	pkgW           float64 // 最近一次 RAPL 整机功耗（每进程能耗归因模型用，E.5）
 	pkgWAt         int64
+	traceDir       string  // tracefs 根（M6 eBPF 探测：/sys/kernel/tracing 或 debugfs）
+	traceRate      float64 // sched_switch 每秒次数（tracefs 计数采样）
 }
 
 type gpuSysInput struct {
@@ -157,8 +160,43 @@ func (p *LinuxProvider) Start(ctx context.Context) error {
 			break
 		}
 	}
+	p.probeTracefs(ctx)
 	p.caps = p.buildCaps()
 	return nil
+}
+
+// probeTracefs（M6 / 附录 D.3）：tracefs 可用性 + 后台计数 sched_switch。
+// attach 类 eBPF 在 WSL2 不可用（CONFIG_BPF_LSM 等限制），tracefs 计数是诚实的等价下钻。
+func (p *LinuxProvider) probeTracefs(ctx context.Context) {
+	for _, d := range []string{"/sys/kernel/tracing", "/sys/kernel/debug/tracing"} {
+		if _, err := os.Stat(filepath.Join(d, "events/sched/sched_switch/enable")); err == nil {
+			p.traceDir = d
+			break
+		}
+	}
+	if p.traceDir == "" {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(p.traceDir, "events/sched/sched_switch/enable"), []byte("1\n"), 0o644)
+	go func() {
+		f, err := os.Open(filepath.Join(p.traceDir, "trace_pipe"))
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 64<<10), 1<<20)
+		n, t0 := 0, time.Now()
+		for sc.Scan() {
+			n++
+			if el := time.Since(t0); el >= time.Second {
+				p.mu.Lock()
+				p.traceRate = float64(n) / el.Seconds()
+				p.mu.Unlock()
+				n, t0 = 0, time.Now()
+			}
+		}
+	}()
 }
 
 func mustGlob(pat string) []string {
@@ -290,6 +328,29 @@ func (p *LinuxProvider) buildCaps() []model.CapabilityEntry {
 	add("gpu.0.vram.process", model.Partial, 1000, true, false, gpuSrc, "nvidia-smi query-compute-apps（无则 unavailable）")
 	add("power.process.estimate", model.Partial, 1000, true, false, "estimated",
 		"每进程能耗归因：CPU 占用 × 功耗模型，estimate=true（E.5）")
+	// M6 eBPF 下钻（附录 D.3 语义：逐项探测、缺失如实）
+	bpfNr := map[string]int{"amd64": 321, "arm64": 280}[runtime.GOARCH]
+	bpfOK := false
+	if bpfNr > 0 {
+		_, _, errno := syscall.Syscall(uintptr(bpfNr), 12, 0, 0) // BPF_PROG_GET_NEXT_ID 探针
+		bpfOK = errno != syscall.ENOSYS
+	}
+	if bpfOK {
+		add("ebpf.syscall", model.Supported, 5000, false, false, "bpf(2)", "bpf syscall 在位（map/prog/ring 通路）")
+	} else {
+		add("ebpf.syscall", model.Unsupported, 5000, false, false, "bpf(2)", "内核未提供 bpf syscall")
+	}
+	if _, err := os.Stat("/sys/kernel/btf/vmlinux"); err == nil {
+		add("ebpf.btf", model.Supported, 30000, false, false, "btf", "vmlinux BTF 在位（CO-RE 类型信息）")
+	} else {
+		add("ebpf.btf", model.Unsupported, 30000, false, false, "btf", "无 vmlinux BTF")
+	}
+	if p.traceDir != "" {
+		add("ebpf.tracepoints", model.Supported, 1000, false, false, "tracefs",
+			"tracefs sched_switch 计数采样（attach 类 eBPF 需自编译内核，附录 D.3）")
+	} else {
+		add("ebpf.tracepoints", model.Unsupported, 1000, false, false, "tracefs", "无 tracefs")
+	}
 	return caps
 }
 
@@ -618,8 +679,21 @@ func (p *LinuxProvider) Collect(ctx context.Context) ([]model.Sample, error) {
 		}
 	}
 
+	// M6 eBPF/tracefs 下钻：sched_switch 每秒率（tracefs 计数采样，source=tracefs）。
+	// 此处已持 p.mu（Collect 开头），直读字段，别再锁（eBpfRate 会自死锁）。
+	if r := p.traceRate; r > 0 {
+		out = append(out, model.F("ebpf.sched_switch.per_s", r, "count/s", "tracefs", ts, plat, node))
+	}
+
 	p.lastCollect = now
 	return out, nil
+}
+
+// eBpfRate 返回 tracefs 的 sched_switch 每秒率（无 tracefs 时 0）。
+func (p *LinuxProvider) eBpfRate() float64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.traceRate
 }
 
 // batteryStatusCode 状态字符串 -> 稳定编码（0=未知 1=放电 2=充电 3=满）；未知不补 0。

@@ -29,6 +29,7 @@
     <button id="btn-editor" class="btn" title="面板编辑器（M4 / 4.10 / B.6）">编辑</button>
     <button id="btn-bigscreen" class="btn" title="大屏模式（4.7）">大屏</button>
     <button id="btn-share" class="btn" title="签发只读分享链接（2.4 / G.1 /api/v1/auth）">分享</button>
+    <button id="btn-fx" class="btn" title="F 附录特效层（F.4）：off / subtle / cinematic 循环">FX off</button>
   </div>
   <div class="topbar-right">
     <span class="live"><span class="live-dot" id="live-dot"></span><span id="live-label">LIVE</span></span>
@@ -49,6 +50,7 @@
     <a href="#sec-agent" class="nav-item"><span class="nav-ico">⌘</span>Agent 快照</a>
     <a href="#sec-nodes" class="nav-item"><span class="nav-ico">⌧</span>多机</a>
     <a href="#sec-history" class="nav-item"><span class="nav-ico">⏱</span>历史</a>
+    <a href="#sec-sessions" class="nav-item"><span class="nav-ico">⏺</span>会话</a>
     <a href="#sec-editor" class="nav-item" id="nav-editor"><span class="nav-ico">⧉</span>面板编辑</a>
   </nav>
 
@@ -199,6 +201,21 @@
         <span class="card-sub" id="hist-status">—</span>
       </div>
       <canvas id="chart-history" height="260"></canvas>
+    </section>
+
+    <!-- M6 会话录制回放（G.1 /api/v1/sessions；E.3 ReplayProvider） -->
+    <section id="sec-sessions" class="card">
+      <div class="card-head"><span class="card-title">会话</span>
+        <span class="card-sub" id="sess-summary">—</span>
+        <button id="sess-new" class="btn btn-primary" title="POST /api/v1/sessions 新开录制">新开录制</button>
+        <span class="card-sub">回放：pulsed -provider replay -session &lt;文件&gt;</span>
+      </div>
+      <div class="proc-wrap">
+        <table class="proc-table" id="sess-table">
+          <thead><tr><th>sid</th><th>状态</th><th>节点</th><th>平台</th><th>开始</th><th class="num-col">样本数</th><th class="num-col">进程行</th><th class="num-col">大小</th><th>回放数据</th><th class="num-col">操作</th></tr></thead>
+          <tbody><tr><td colspan="10" class="empty">加载中…</td></tr></tbody>
+        </table>
+      </div>
     </section>
 
     <!-- M4 面板编辑器（4.10 / 4.11 / B.5 / B.6 / G.4） -->

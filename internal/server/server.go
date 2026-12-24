@@ -39,14 +39,15 @@ type Server struct {
 	tdb     *model.TDB          // 落盘时序库（M2 / §6.5）；nil = 未开
 	engine  *alerts.Engine      // 告警引擎（M2 / 2.3）；nil = 未开
 	agg     *cluster.Aggregator // 多机汇集（M5 / 2.6）；nil = 未开
+	rec     *model.Sessions     // 会话录制（M6 / G.1 /api/v1/sessions）；nil = 未开
 	shareMu sync.RWMutex
 	share   map[string]int64 // 只读分享 token -> 过期 ms（G.1 /api/v1/auth）
 }
 
 func New(prov provider.Provider, store *model.Store, hub *Hub, token, nodeID, dataDir string,
-	tdb *model.TDB, engine *alerts.Engine, agg *cluster.Aggregator) *Server {
+	tdb *model.TDB, engine *alerts.Engine, agg *cluster.Aggregator, rec *model.Sessions) *Server {
 	s := &Server{prov: prov, store: store, hub: hub, token: token, nodeID: nodeID, dataDir: dataDir,
-		tdb: tdb, engine: engine, agg: agg, share: map[string]int64{}}
+		tdb: tdb, engine: engine, agg: agg, rec: rec, share: map[string]int64{}}
 	s.caps = model.CapabilityReport{
 		Platform:      prov.Platform(),
 		NodeID:        nodeID,
@@ -112,6 +113,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/history-db", s.require(s.handleHistoryDB))
 	mux.HandleFunc("/api/v1/ingest", s.require(s.handleIngest))
 	mux.HandleFunc("/api/v1/nodes", s.require(s.handleNodes))
+	mux.HandleFunc("/api/v1/sessions", s.require(s.handleSessions))
+	mux.HandleFunc("/api/v1/sessions/replay", s.require(s.handleSessionReplay))
 	mux.HandleFunc("/api/v1/auth", s.handleAuth) // 签发只读分享链接（自身免鉴权）
 	mux.HandleFunc("/api/v1/layouts", s.require(s.handleLayouts))
 	mux.HandleFunc("/api/v1/export", s.require(s.handleExport))
@@ -360,6 +363,42 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 	s.shareMu.Unlock()
 	writeJSON(w, 200, map[string]any{"status": "success", "token": tok, "role": "read",
 		"expiresAt": exp, "ttlS": ttl})
+}
+
+// handleSessions：会话录制与回放（G.1 /api/v1/sessions；M6）。
+// GET=列表（含 current）；POST=新开录制；DELETE ?id==删；回放数据走 /api/v1/sessions/replay?id=。
+func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
+	if s.rec == nil {
+		writeJSON(w, 200, map[string]any{"status": "success", "enabled": false,
+			"sessions": []any{}, "current": ""})
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, 200, map[string]any{"status": "success", "enabled": true,
+			"current": s.rec.Current(), "sessions": s.rec.List()})
+	case http.MethodPost:
+		writeJSON(w, 200, map[string]any{"status": "success", "current": s.rec.New()})
+	case http.MethodDelete:
+		writeJSON(w, 200, map[string]any{"status": "success",
+			"removed": s.rec.Delete(r.URL.Query().Get("id"))})
+	default:
+		writeJSON(w, 405, map[string]any{"status": "error", "error": "method"})
+	}
+}
+
+func (s *Server) handleSessionReplay(w http.ResponseWriter, r *http.Request) {
+	if s.rec == nil {
+		writeJSON(w, 404, map[string]any{"status": "error", "error": "recording off"})
+		return
+	}
+	meta, samples, procs, alerts, err := s.rec.ReplayData(r.URL.Query().Get("id"))
+	if err != nil {
+		writeJSON(w, 404, map[string]any{"status": "error", "error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"status": "success", "meta": meta,
+		"samples": samples, "procs": procs, "alerts": alerts})
 }
 
 // handleLayouts：GET 列表（内嵌默认 + 数据目录）、POST 保存、DELETE 删除（G.1）。

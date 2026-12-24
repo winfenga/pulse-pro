@@ -53,6 +53,11 @@
       body: JSON.stringify(body || {}),
     }).then((r) => r.json());
   }
+  function apiDel(path) {
+    const sep = path.includes("?") ? "&" : "?";
+    return fetch(path + sep + "token=" + encodeURIComponent(token), { method: "DELETE" })
+      .then((r) => r.json());
+  }
 
   // ── 能力清单（5 章：缺失标「不可用」） ──
   async function loadCaps() {
@@ -125,7 +130,11 @@
         for (const s of msg.samples) pushSample(s);
         renderAll();
       } else if (msg.type === "alert") {
-        // G.1 alert 帧：告警事件即时进告警条（不等 3s 轮询）
+        // G.1 alert 帧：告警事件即时进告警条（不等 3s 轮询）；FX-04 toast 同步弹
+        if (msg.alerts && msg.alerts.length) {
+          fxToast((msg.alerts[0].level || "info") + " · " + msg.alerts[0].metricKey +
+            (msg.alerts.length > 1 ? " 等 " + msg.alerts.length + " 条" : ""));
+        }
         loadAlerts();
       }
     };
@@ -197,7 +206,8 @@
         if (!card.classList.contains("na")) numEl.textContent = "—";
         continue;
       }
-      numEl.textContent = c.fmt(v);
+      // tween 插值用「显示值」：内存卡显示 GB（v/2^30），其余即原值
+      setKpiNum(numEl, c.fmt(v), c.key === "memory.used.bytes" ? v / 2 ** 30 : v);
       if (c.warn != null) {
         card.style.borderColor = v >= c.danger ? "var(--status-danger)"
           : v >= c.warn ? "var(--status-warn)" : "var(--border-subtle)";
@@ -226,7 +236,22 @@
   }
 
   // 多系列折线（B.5：统一时间轴、图例靠近图表右上、阈值虚线+状态色+文字）
-  function drawChart(canvas, series, unit, warn, danger) {
+  const chartDrawn = {};
+  function drawChart(canvas, series, unit, warn, danger, prog) {
+    // FX-03（F.3）：曲线首屏绘线 1.2s 展开（仅首次加载，刷新不重播）
+    if (prog == null) {
+      prog = 1;
+      if (fxOn("FX-03") && !chartDrawn[canvas.id]) {
+        chartDrawn[canvas.id] = true;
+        const t0f = performance.now();
+        const anim = (t) => {
+          const u = Math.min(1, (t - t0f) / 1200);
+          drawChart(canvas, series, unit, warn, danger, u);
+          if (u < 1) requestAnimationFrame(anim);
+        };
+        requestAnimationFrame(anim);
+      }
+    }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const W = canvas.clientWidth || 800, H = 320;
     canvas.width = W * dpr; canvas.height = H * dpr;
@@ -267,20 +292,33 @@
     for (const p of all) { if (p.ts < t0) t0 = p.ts; if (p.ts > t1) t1 = p.ts; }
     const span = Math.max(t1 - t0, 1);
     for (const s of series) {
-      const pts = windowed(s.key);
+      let pts = windowed(s.key);
+      if (prog < 1) pts = pts.slice(0, Math.max(2, Math.ceil(pts.length * prog)));
       if (pts.length > 1) {
         ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.beginPath();
+        if (fxOn("FX-10")) { ctx.shadowBlur = 8; ctx.shadowColor = s.color; }
         pts.forEach((p, i) => {
           const x = padL + (W - padL - padR) * (p.ts - t0) / span;
           const y = padT + (H - padT - padB) * (hi - p.v) / (hi - lo);
           i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
         });
         ctx.stroke();
+        if (fxOn("FX-10")) ctx.shadowBlur = 0;
         const lp = pts[pts.length - 1];
         const x = padL + (W - padL - padR) * (lp.ts - t0) / span;
         const y = padT + (H - padT - padB) * (hi - lp.v) / (hi - lo);
         ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill();
       }
+    }
+    // FX-12（F.3）：时间轴扫光游标指示最新数据位置
+    if (fxOn("FX-12") && all.length) {
+      let mx = -Infinity;
+      for (const p of all) if (p.ts > mx) mx = p.ts;
+      const cx = padL + (W - padL - padR) * (mx - t0) / span;
+      ctx.save(); ctx.globalAlpha = 0.18;
+      ctx.strokeStyle = cssv("--data-1", "#33BBEE"); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(cx, padT); ctx.lineTo(cx, H - padB); ctx.stroke();
+      ctx.restore();
     }
     // 图例（靠近图表、右上）
     let lx = padL + 8;
@@ -470,6 +508,131 @@
     ctx.fillText($("#hist-key").value, padL, H - 6);
   }
 
+  // ── M6 会话（G.1 /api/v1/sessions）：10s 轮询列表 + 新开/删除/回放链接 ──
+  // FX-01（F.3）：KPI 数字 550ms tween 滚动到新值（仅视觉插值，读数不变）
+  function setKpiNum(el, text, num) {
+    if (!fxOn("FX-01")) { el.textContent = text; return; }
+    const from = parseFloat(el.dataset.v);
+    const to = num;
+    el.dataset.v = String(to);
+    if (isNaN(from)) { el.textContent = text; return; }
+    const t0 = performance.now();
+    const step = (t) => {
+      const u = Math.min(1, (t - t0) / 550);
+      el.textContent = (from + (to - from) * u).toFixed(1);
+      if (u < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  // ── F 附录 FX 特效层（M6 / F.3 F.4 F.6）──
+  // off | subtle | cinematic；overrides（localStorage pulse_fx_overrides，如 {"FX-09":false}）优先于档位表。
+  const FX_SUBTLE = ["FX-01", "FX-02", "FX-03", "FX-04", "FX-05"];
+  const fx = { level: "off", bg: null, raf: 0, lastDraw: 0 };
+  function fxOn(id) {
+    let ov = {};
+    try { ov = JSON.parse(localStorage.getItem("pulse_fx_overrides") || "{}"); } catch {}
+    if (id in ov) return !!ov[id];
+    if (fx.level === "cinematic") return true;
+    return fx.level === "subtle" && FX_SUBTLE.includes(id);
+  }
+  function fxApply() {
+    document.documentElement.dataset.fx = fx.level;
+    const b = $("#btn-fx");
+    if (b) b.textContent = "FX " + fx.level;
+    let i = 0;
+    for (const el of $$(".card, .kpi-card")) el.style.setProperty("--fx-i", String(i++));
+    if (fxOn("FX-06")) fxStartBg(); else fxStopBg();
+  }
+  // FX-06/07/08 背景层：网格慢平移 + 粒子 ≤120（≤2px、opacity ≤.15）+ 扫描线（≤.05）；30fps 上限
+  function fxStartBg() {
+    if (fx.bg) return;
+    const cv = document.createElement("canvas");
+    cv.id = "fx-bg";
+    document.body.prepend(cv);
+    fx.bg = cv;
+    const ctx = cv.getContext("2d");
+    let parts = null;
+    const loop = (t) => {
+      fx.raf = requestAnimationFrame(loop);
+      if (t - fx.lastDraw < 33) return;
+      fx.lastDraw = t;
+      const W = innerWidth, H = innerHeight;
+      cv.width = W; cv.height = H;
+      ctx.clearRect(0, 0, W, H);
+      const off = (t / 80) % 48;
+      ctx.strokeStyle = cssv("--border-subtle", "#242C3D");
+      ctx.globalAlpha = 0.06;
+      ctx.lineWidth = 1;
+      for (let x = -48 + off; x < W; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+      for (let y = -48 + off; y < H; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+      if (!parts) parts = Array.from({ length: 120 }, () => ({
+        x: Math.random() * W, y: Math.random() * H,
+        vx: (Math.random() - .5) * .12, vy: (Math.random() - .5) * .12 }));
+      ctx.fillStyle = cssv("--data-1", "#33BBEE");
+      ctx.globalAlpha = 0.15;
+      for (const p of parts) {
+        p.x = (p.x + p.vx + W) % W; p.y = (p.y + p.vy + H) % H;
+        ctx.fillRect(p.x, p.y, 2, 2);
+      }
+      ctx.globalAlpha = 0.05;
+      ctx.fillRect(0, (t / 40) % H, W, 1);
+      ctx.globalAlpha = 1;
+    };
+    fx.raf = requestAnimationFrame(loop);
+  }
+  function fxStopBg() {
+    cancelAnimationFrame(fx.raf); fx.raf = 0;
+    if (fx.bg) { fx.bg.remove(); fx.bg = null; }
+  }
+  // FX-05（F.3）：拖拽落位 spring（位移仅 transform，不触发布局重排）
+  function fxSpring(el, dx, dy) {
+    if (!el || !fxOn("FX-05")) return;
+    el.style.transition = "none";
+    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    void el.offsetWidth;
+    el.style.transition = "transform .32s cubic-bezier(.34,1.56,.64,1)";
+    el.style.transform = "translate(0, 0)";
+    setTimeout(() => { el.style.transition = ""; }, 360);
+  }
+  // FX-04（F.3）：toast 模糊进场（slide + blur 6px→0）
+  function fxToast(text) {
+    if (!fxOn("FX-04")) return;
+    let box = $("#fx-toast");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "fx-toast";
+      document.body.append(box);
+    }
+    const d = document.createElement("div");
+    d.className = "fx-toast-item";
+    d.textContent = text;
+    box.append(d);
+    setTimeout(() => d.remove(), 4000);
+  }
+  async function loadSessions() {
+    try {
+      const res = await api("/api/v1/sessions");
+      const list = res.sessions || [];
+      $("#sess-summary").textContent = res.enabled === false
+        ? "录制未开启（-record=false）" : `录制中 ${list.length} 个会话`;
+      const rows = list.map((s) => `<tr><td>${s.sid}${s.active ? " ★" : ""}</td>
+        <td>${s.active ? "录制中" : "已存档"}</td>
+        <td>${s.node || "—"}</td><td>${s.platform || "—"}</td>
+        <td>${s.start ? new Date(s.start).toLocaleTimeString("zh-CN", { hour12: false }) : "—"}</td>
+        <td class="num-col">${s.samples}</td>
+        <td class="num-col">${s.procs}</td>
+        <td class="num-col">${fmtBytes(s.bytes)}</td>
+        <td><a class="btn btn-xs" target="_blank" href="/api/v1/sessions/replay?token=${encodeURIComponent(token)}&id=${s.sid}">回放 JSON</a></td>
+        <td class="num-col"><button class="btn btn-xs" data-del="${s.sid}">删</button></td></tr>`);
+      $("#sess-table tbody").innerHTML = rows.length ? rows.join("")
+        : `<tr><td colspan="10" class="empty">无会话（-record 未开启）</td></tr>`;
+      $("#sess-table").querySelectorAll("[data-del]").forEach((b) =>
+        b.addEventListener("click", () => apiDel("/api/v1/sessions?id=" + encodeURIComponent(b.dataset.del))
+          .then(loadSessions)));
+    } catch { /* 断连保留旧表 */ }
+  }
+
   // ── 进程归因堆叠面积图（2.2 / §6.11：真实历史，非快照分带） ──
   const DATA_VARS = ["--data-1", "--data-2", "--data-3", "--data-4", "--data-5", "--data-6", "--data-7", "--data-8"];
   async function loadAttribution() {
@@ -595,6 +758,15 @@
     loadAttribution(); // 归因图与曲线共用时间范围（B.5 统一时间轴）
   });
   $("#btn-bigscreen").addEventListener("click", () => document.body.classList.toggle("bigscreen"));
+  // F.4 FX 档位循环：off → subtle → cinematic（overrides 见 localStorage pulse_fx_overrides）
+  $("#btn-fx").addEventListener("click", () => {
+    const order = ["off", "subtle", "cinematic"];
+    fx.level = order[(order.indexOf(fx.level) + 1) % 3];
+    localStorage.setItem("pulse_fx", fx.level);
+    fxApply();
+  });
+  fx.level = params.get("fx") || localStorage.getItem("pulse_fx") || "off";
+  fxApply();
   $("#attr-key").addEventListener("change", loadAttribution);
   $("#proc-sort").addEventListener("change", loadProcs);
   $("#node-add").addEventListener("click", () => {
@@ -606,6 +778,7 @@
   $("#hist-go").addEventListener("click", loadHistory);
   $("#hist-key").addEventListener("change", loadHistory);
   $("#hist-range").addEventListener("change", loadHistory);
+  $("#sess-new").addEventListener("click", () => apiPost("/api/v1/sessions", {}).then(loadSessions));
   // 只读分享链接（2.4：带过期时间；默认 1h，复制进剪贴板）
   $("#btn-share").addEventListener("click", async () => {
     try {
@@ -663,7 +836,9 @@
   loadNodes();
   setInterval(loadNodes, 5000);
   loadHistory();
+  loadSessions();
+  setInterval(loadSessions, 10000);
 
   // editor.js（M4）共享：缓冲区 / Token 取色 / REST / 字节格式化
-  window.PP = { state, cssv, api, fmtBytes, getToken: () => token };
+  window.PP = { state, cssv, api, fmtBytes, getToken: () => token, fxOn, fxSpring, fxToast };
 })();

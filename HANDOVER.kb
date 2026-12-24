@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-24 18:40 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-24 18:57 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -29,6 +29,11 @@
 | **M5 只读分享** | ✅ `POST /api/v1/auth` 签发带过期 token（默认 1h）；只读 token 取数 200、错 token 401；前端顶栏「分享」按钮签发并复制 1h 链接 |
 | **M5 历史回看 UI** | ✅ 总览页「历史回看」卡：键 + 时间段 → `/api/v1/history` 画线，逐键回报 `source`（ring/agg）与 warnings |
 | **§6.11 编辑器 stacked** | ✅ 关闭：editor.js `drawStacked` 的 processAttribution 分支改走 `/api/v1/process-history` 真实历史（3s 缓存），图例带「真实历史」 |
+| **M6 会话录制回放** | ✅ `internal/model/sessions.go`：`sessions/<sid>.ndjson`（meta+样本+进程+告警行）；`GET/POST/DELETE /api/v1/sessions` + `/replay?id=`；`-record` 开关；前端「会话」卡（列表/新开/删/回放 JSON）；`ReplayProvider`（E.3 五实现齐）：`-provider replay -session <文件>` 原始时间轴回放，能力清单由录制键如实生成 |
+| **M6 eBPF 下钻** | ✅ 探测三键如实：`ebpf.syscall`（bpf(2) 探针）/`ebpf.btf`（vmlinux BTF）/`ebpf.tracepoints`（tracefs）；tracefs 后台计数出样本 `ebpf.sched_switch.per_s`（source=tracefs，WSL 实测 ~87k/s）。attach 类 eBPF 仍待原生内核（附录 D.3） |
+| **M6 打包** | ✅ `Dockerfile`（golang:1.26-alpine 多阶段 → alpine 非 root）+ `install.sh`（/usr/local/bin + systemd unit）+ `Makefile`（build/test/fmt/vet/check/docker；`main.version` ldflags 注入）；WSL 无 docker，镜像构建待有 docker 的机器验 |
+| **M6 FX 特效层** | ✅ F.3/F.4/F.6：`?fx=` / 顶栏 FX 按钮循环 off→subtle→cinematic；overrides 进 `pulse_fx_overrides`；已做 FX-01/02/03/04/05/06/07/08/09/10/12/14；FX-11/13/15/16/17 预留未做（§6.15） |
+| **§6.13③ 落盘库索引** | ✅ 关闭：分片索引 `idx-<base>.json`（key→[min,max]），Query 先查索引、无该键/区间不交整片跳过；`TestTDBShardIndex` 过 |
 
 ---
 
@@ -74,6 +79,8 @@
 - 坑 11：WSL 内 `date +%s%3N` 给的是**纳秒**（19 位）不是毫秒 → 脚本要毫秒一律 `python3 -c 'import time;print(int(time.time()*1000))'`（`tools/m2-db-debug.sh` 已如此）
 - 坑 12：headless 截图撞上前端主题切换的 `transition: background`（`.kpi-card`）→ 卡片半暗半亮 → 截图加 `--virtual-time-budget=9000`（`tools/shoot.sh` 已加）；坑 9 的 `&theme=light` 仍要保留
 - 坑 13：pwsh 双引号通道里嵌 `python3 -c '...f"{p[\"x\"]}"...'` 会被截断 → 复杂解析一律落成 `tools/*.py` / `*.sh` 再 `bash` 执行（`tools/m2-proc.py` 即为此）
+- 坑 14：headless 截图撞 FX-02 进场动画 → 卡面半透明/整块空白（动画没播完）→ FX 机位 `--virtual-time-budget=25000`（`tools/m6-final.sh` 第 4 参）
+- 坑 15：`Collect` 开头就持 `p.mu`（defer Unlock）→ 持锁区内再调持锁方法 = 自死锁（eBpfRate 栽过）；持锁区内直读字段
 
 ---
 
@@ -85,13 +92,14 @@ pulse-pro/
 ├── README.md              ← 面向使用者的简介 + SRS 对照
 ├── go.mod                 ← module pulsepro, go 1.26, 零外部依赖（标准库含最小 RFC6455）
 ├── cmd/pulsed/main.go     ← 入口：flag、provider 选择、采集循环、启动横幅
-├── internal/model/        ← G.2 Sample/metricKey/能力清单 + store.go 时序环（3600 点/指标；M2 起带 attribution 的样本另按 `metricKey|pid` 分归因环）+ tdb.go（**落盘时序库**：NDJSON 小时片 + 5min 聚合压实 + 保留期）
-├── internal/provider/     ← E.3 抽象：provider.go 接口（M2 起含 `ProcessSamples`）+ linux.go（/proc /sys hwmon powercap PSI + libdrm/nvidia-smi GPU + NVMe + 电池多键）+ mock.go
+├── internal/model/        ← G.2 Sample/metricKey/能力清单 + store.go 时序环（3600 点/指标；M2 起带 attribution 的样本另按 `metricKey|pid` 分归因环）+ tdb.go（**落盘时序库**：NDJSON 小时片 + 5min 聚合压实 + 保留期 + **分片索引**）+ sessions.go（**M6 会话录制**：ndjson 会话 + 列表/回放）+ tdb_test.go（索引单测）
+├── internal/provider/     ← E.3 抽象：provider.go 接口（M2 起含 `ProcessSamples`；M6 起五实现含 replay）+ linux.go（/proc /sys hwmon powercap PSI + libdrm/nvidia-smi GPU + NVMe + 电池多键 + **eBPF/tracefs 探测与计数**）+ mock.go + replay.go（**M6 回放**）
 ├── internal/alerts/       ← **M2 告警引擎**：规则（阈值 / 基线 kσ）、持续判定、分级、静音、事件环与落盘、人话解释模板
 ├── internal/cluster/     ← **M5 多机**：cluster.go（Aggregator：ingest 降采样 / pull 轮询 / push / Snapshot）+ mdns.go（stdlib mDNS 浏览与通告）
-├── internal/server/       ← server.go（G.1 REST/agent + M2 `process-history` / `alerts` / `history-db`）+ ws.go（RFC6455 + Hub）
+├── internal/server/       ← server.go（G.1 REST/agent + M2 `process-history`/`alerts`/`history-db` + M5 `ingest`/`nodes`/`auth` + M6 `sessions`/`sessions/replay`）+ ws.go（RFC6455 + Hub）
 ├── tools/                 ← ws_selftest.js（WS 订阅自检，入参 `[port] [token]`）· ws_alert_check.js（WS `alert` 帧自检）· shoot.sh（headless 截图存证，含编辑器与 M2 机位）· reverify.sh（接手一键复验）· m2-smoke.sh / m2-smoke-linux.sh / m2-proc.py（M2 冒烟）· m2-db-check.sh / m2-db-debug.sh / m2-final-check.sh（落盘库与压实验证）· m2-alert-rules.json + m2-alerts-shot.sh + restart-m2.sh（告警演示实例 :8422 与存证）· m4-body.json（布局夹具）
-└── web/                   ← embed 前端：index.html / style.css / app.js / editor.js（M4 编辑器 + M5 归因 stacked）/ layouts/（默认 + game/server/bigscreen 种子）
+├── Dockerfile / Makefile / install.sh  ← **M6 打包发布**（多阶段镜像 / make 目标 / systemd 安装）
+└── web/                   ← embed 前端：index.html / style.css / app.js（含 **F 附录 FX 特效层**）/ editor.js（M4 编辑器 + M5 归因 stacked + FX-05 spring）/ layouts/（默认 + game/server/bigscreen 种子）
 ```
 
 ---
@@ -140,6 +148,7 @@ flag 全集：`-addr`（默认 0.0.0.0:8420）、`-provider auto|linux|mock`、`
 `-interval`（默认 1000ms）、`-node`、`-data`（默认 `~/.local/share/pulse`）、`-debug`（WS 帧调试日志，默认关）、
 **M2**：`-history`（默认 true，关则只用内存环）、`-alerts <json>`（规则文件，同 key+op+level 覆盖内置、其余追加）、`-compact-every`（分钟，默认 5）。
 **M5**：`-peer <url>`（汇总节点地址，push 快照）、`-peer-token`（默认同 `-token`）、`-mdns`（默认 true）、`-mdns-every`（秒，默认 30）。
+**M6**：`-record`（默认 true，会话录制到 `<data>/sessions/`）、`-session <文件>`（replay provider 的会话文件；缺省取最新）、`-provider replay`。
 
 ### 4.4 验证命令（按序）
 
@@ -164,6 +173,10 @@ NOW=$(python3 -c 'import time;print(int(time.time()*1000))')                    
 curl -s "http://127.0.0.1:8420/api/v1/history-db?token=demo1234&key=cpu.total.util&from=$((NOW-7200000))&to=$NOW&step=60000"
 node tools/ws_alert_check.js 8422 demo1234 45000                                    # WS alert 帧自检
 bash tools/m2-final-check.sh                                                        # 压实 + alert 帧 + agg 查询一条龙
+# M6 端点与打包
+curl -s 'http://127.0.0.1:8420/api/v1/sessions?token=demo1234'
+curl -s -X POST 'http://127.0.0.1:8420/api/v1/sessions?token=demo1234' -d '{}'
+make check && VERSION=v0.1.0 make build                                             # M6 打包入口（WSL 内）
 # M5 新端点（hub :8423 / leaf :8424，见 §4.5 m5-final）
 curl -s 'http://127.0.0.1:8423/api/v1/nodes?token=hubtok' | python3 tools/m5-nodes.py nodes
 curl -s -X POST 'http://127.0.0.1:8423/api/v1/auth?token=hubtok' -d '{"ttlS":3600}'   # 只读分享 token
@@ -181,6 +194,7 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 - `tools/ws_alert_check.js`：收 WS 帧验证 `hello` / `samples` / **`alert`**（G.1），末行 `WS_ALERT_OK` / `WS_ALERT_FAIL`。入参 `[port] [token] [waitMs]`。
 - `tools/m2-*.sh` + `tools/m2-proc.py`：M2 冒烟与验证（见 §3 tools 行）。`restart-m2.sh` 会重建二进制并起三实例（:8420 mock / :8421 linux / :8422 mock+告警规则）。
 - `tools/m5-final.sh`：M5 收尾一键——gofmt/vet/build + 起五实例（:8420-:8424，leaf `-peer :8423`）+ 新端点复验（process-history/history/nodes/auth/ingest）+ 截图 `docs/shot-verify-m5-{hub-light,hub-dark,share-light,editor-stacked}.png`。`tools/m5-smoke.sh` / `m5-mdns-debug.sh` / `m5-nodes.py` / `mdns_probe.go` 为 M5 冒烟与 mDNS 调试件。
+- `tools/m6-smoke.sh` / `m6-ebpf-check.sh` / `m6-final.sh` / `linprobe.go`：M6 冒烟（sessions 列表/回放/新开/删 + ReplayProvider + 索引）、eBPF 探测验证、收尾一键（录制 :8430 / 回放 :8431 / mock :8420 / linux :8421 四实例 + sessions/ebpf 断言 + 截图 `docs/shot-verify-m6-*`，FX 机位预算 25s 见坑 14）；linprobe.go = linux provider Start/Collect 分段计时（go run，`//go:build ignore`）。
 
 ---
 
@@ -219,6 +233,15 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
   - 前端三件：多机总览卡、历史回看卡（source=ring/agg + warnings）、编辑器 stacked 接 process-history 真实历史
   - 截图存证：`docs/shot-verify-m5-hub-{light,dark}.png`（多机表 + 历史回看）、`shot-verify-m5-share-light.png`、`shot-verify-m5-editor-stacked.png`
   - 修过的 M5 bug（防复发）：① `PollOnce` 在对端 401 时 `metrics.Samples[0]` 越界 panic 打挂整进程 → 空保护 + 三样全空跳过 Ingest（不凭空多出 push 条目）；② 历史 `source` 是「键→来源」map，前端打成 `[object Object]` → 逐键 join；③ editor.js `cols` 声明在归因分支之后（TDZ ReferenceError）→ 上移；④ mDNS 三坑见上
+- **M6 验收（2026-12-24 18:50–18:57，lead）**：
+  - 会话：`:8430` 录制 8s → 列表 1 会话（874 样本 / 152 进程行 / 129KB）、`/replay?id=` 200、POST 新开 + DELETE 全过；回放数据带 attribution 样本 225 条
+  - ReplayProvider：`-provider replay -session <文件>` 起 :8431 → capabilities 26 键全 supported（source=replay，由录制键如实生成）、metrics/processes 回放有值
+  - eBPF：`ebpf.syscall/btf/tracepoints` 三键 WSL2 全 supported（bpf(2) 探针 / vmlinux BTF / tracefs）；`ebpf.sched_switch.per_s` 样本 ~87k/s（source=tracefs，如实计数不冒充 attach 类 eBPF）
+  - 索引：`TestTDBShardIndex` 过（2h 前片压实 → agg 命中 / 无该键与区间不交均整片跳过 / idx 文件落盘）
+  - 打包：`make check`（gofmt/vet/test/build）全绿、`make build` 带 version ldflags；Dockerfile/install.sh 就绪（WSL 无 docker，镜像待验）
+  - FX：`?fx=cinematic` 截图见曲线辉光 / KPI 呼吸 / 标题扫光 / 背景网格粒子层，暗色不破版；FX-01 tween 内存卡误喂原始字节 → 改喂显示值（GB）
+  - 截图存证：`docs/shot-verify-m6-{sessions-light,fx-subtle-light,fx-cinematic-dark,replay-light}.png`
+  - 修过的 M6 bug（防复发）：① `Collect` 持 `p.mu` 区内调 `eBpfRate()` 自死锁（linux 实例启动即卡、无横幅）→ 持锁区直读字段；② `syscall.Syscall` 是 trap+3 参不是 4 参；③ 会话进程行需带 ts（ProcSnap）否则回放 Processes 无法按时间取最近；④ headless 截图 FX-02 动画未播完（坑 14）
 
 ---
 
@@ -237,7 +260,8 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 11. ~~stacked_area 的每进程历史堆叠待 M2 落库~~ ✅ 已按 `metricKey|pid` 分环 + `/api/v1/process-history` 真实历史；~~编辑器里的 stacked 组件仍是快照分带~~ ✅ M5 已接 process-history
 12. 编辑器拖拽/改尺寸为 pointer events，headless 验不了 → 需浏览器手动验收一次；flair 特效层（F 附录）字段已预留、动效未做
 13. **M2 新增遗留**：① WSL2 内无 libdrm/nvidia-smi → GPU 全 `unsupported`，需在原生 Linux 或 Windows（M7）验；② 电池 `power.watts` / `health.percent` / `time_to_empty.s` 是推导值（已标 `estimate=true` 或 partial）；③ 落盘库无索引，`Query` 线性扫文件（当前量级 OK，7 天全量回看需加天级索引）；④ 告警基线规则需 ≥`minSamples` 样本，启动前 30s 内不触发（如实跳过，不猜阈值）；⑤ `process.io.*` 用 `/proc/pid/io` 的 rchar/wchar（含页缓存读），非块层真实 IO
-14. **M5 遗留**：① `PollOnce` 用汇总节点自己的 token 拉对端——mdns/pull 节点 token 不同时 401 → 该节点指标为 null（如实；现三样全空跳过 Ingest，不造假 push 条目）；② mDNS 只做 browse + 通告（stdlib 实现），无权威应答/查询记录；③ 落盘库无索引同 #13③；④ 多机历史只有汇总节点侧的分钟桶（`Aggregator.Agg`，保留 3h），未与落盘库打通
+14. **M5 遗留**：① `PollOnce` 用汇总节点自己的 token 拉对端——mdns/pull 节点 token 不同时 401 → 该节点指标为 null（如实；现三样全空跳过 Ingest，不造假 push 条目）；② mDNS 只做 browse + 通告（stdlib 实现），无权威应答/查询记录；③ 落盘库无索引同 #13③（M6 已加 idx）；④ 多机历史只有汇总节点侧的分钟桶（`Aggregator.Agg`，保留 3h），未与落盘库打通
+15. **M6 遗留**：① FX-11（新数据点涟漪）/FX-13（拓扑流光）/FX-15（热力过渡）/FX-16（大屏翻页）/FX-17（屏保平移）预留未做；FX-05 spring 需浏览器手验一次（headless 验不了 pointer）；② Docker 镜像构建未在 WSL 验（无 docker）；③ 会话文件无保留期/清理策略（只靠手动 DELETE 与 sid 命名）；④ eBPF attach 类（tracepoint attach + ring buffer）待原生 Linux/Windows（WSL2 CONFIG_BPF_LSM 限制，附录 D.3）；⑤ replay provider 的 Processes 取「≤ 模拟时钟最近一份」，非逐拍精确对齐
 
 ---
 
@@ -263,10 +287,11 @@ wsl -d Ubuntu -- bash "$P/tools/shoot.sh"          # 全部截图存证（含 M2
 ```bash
 P=/mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro
 wsl -d Ubuntu -- bash "$P/tools/m5-final.sh"       # gofmt/vet/build + :8420-:8424 五实例 + 新端点复验 + m5 截图
+wsl -d Ubuntu -- bash "$P/tools/m6-final.sh"       # M6：录制/回放/普通实例 + sessions/ebpf 断言 + m6 截图
 ```
 浏览器：`http://localhost:8420/?token=demo1234`（归因堆叠 + 多维进程表）、`http://localhost:8422/?token=demo1234`（三级告警条演示）。
-浏览器：`http://localhost:8423/?token=hubtok`（汇总节点：多机总览 + 分享链接）。
-下一大件是 M7（Windows provider）与 M6（eBPF/录制），见 §8。
+浏览器：`http://localhost:8423/?token=hubtok`（汇总节点：多机总览 + 分享链接）；`http://localhost:8430/?token=m6tok&fx=cinematic`（会话卡 + FX 特效层）；`http://localhost:8431/?token=m6rp`（replay 实例）。
+下一大件是 M7（Windows provider）与 M8（安装包/服务/托盘），见 §8。
 
 ---
 
@@ -279,8 +304,8 @@ wsl -d Ubuntu -- bash "$P/tools/m5-final.sh"       # gofmt/vet/build + :8420-:84
 | M3 | Web 服务 + WS 推送 + 基础面板 + 鉴权 | ✅ |
 | M4 | 拖拽面板编辑器 + 组件库 + 多布局 + 主题 + 视觉全量 | ✅（editor.js 九类库 + 4 套布局 + 亮/暗；flair 特效层见 §6.12） |
 | M5 | 多机汇集 + mDNS + 只读分享 + 大屏 | ✅（push/pull/mDNS 三源 + 只读分享 + 历史回看 UI + 大屏模式开关已有） |
-| M6 | eBPF 下钻 + 会话录制回放 + 打包发布 | ⬜ |
-| M7/M8 | WindowsProvider + 安装包/服务/托盘 | ⬜ |
+| M6 | eBPF 下钻 + 会话录制回放 + 打包发布 | ✅（eBPF 探测 + tracefs 计数；attach 类待原生；Dockerfile/Makefile/install 就绪，镜像待有 docker 验） |
+| M7/M8 | WindowsProvider + 安装包/服务/托盘 | ⬜（install.sh/systemd 已铺路） |
 | M9/M10 | 14 类组件 + embed 探测降级 + 本地壳多视图 | ⬜ |
 | M11/M12 | pulse-run/pulse-tee + cast 协议与面板 | ⬜ |
 | M13/M14 | Agent 快照层 ✅ 骨架 + MCP 工具集 | 🔶 骨架 |

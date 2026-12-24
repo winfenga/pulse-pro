@@ -35,6 +35,8 @@ type TDB struct {
 	mu  sync.Mutex
 	fh  map[string]*os.File // 已打开的原始片句柄
 	cur string              // 当前原始片名
+	// idx：分片索引 base -> key -> [minTs, maxTs]（M6 遗留：Query 线性扫分片 → 先查索引）
+	idx map[string]map[string][2]int64
 }
 
 // NewTDB 打开（或创建）时序库目录。
@@ -43,7 +45,7 @@ func NewTDB(dir string) (*TDB, error) {
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		return nil, err
 	}
-	t := &TDB{dir: d, fh: map[string]*os.File{}}
+	t := &TDB{dir: d, fh: map[string]*os.File{}, idx: map[string]map[string][2]int64{}}
 	t.rotate(time.Now())
 	return t, nil
 }
@@ -57,6 +59,9 @@ func (t *TDB) rotate(now time.Time) {
 	}
 	if f, ok := t.fh[t.cur]; ok {
 		f.Close()
+	}
+	if t.cur != "" {
+		t.dropIndex(strings.TrimSuffix(t.cur, ".jsonl")) // 旧片封板：索引留盘复用
 	}
 	f, err := os.OpenFile(filepath.Join(t.dir, name), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -114,18 +119,11 @@ func (t *TDB) Query(key string, from, to int64, step int64) (pts []Point, src st
 	}
 	t.mu.Unlock()
 
-	// 1) 聚合片：day 文件命名 agg-YYYYMMDD.jsonl
+	// 1) 聚合片：day 文件命名 agg-YYYYMMDD.jsonl（先查索引：无该键或区间不交 → 整片跳过）
 	days := daySpan(from, to)
 	for _, d := range days {
-		name := fmt.Sprintf("agg-%s.jsonl", d)
-		recs, err := readRecords(filepath.Join(t.dir, name))
-		if err != nil {
-			continue
-		}
-		for _, r := range recs {
-			if r.Key == key && r.TS >= from && r.TS <= to && r.Value != nil {
-				pts = append(pts, Point{TS: r.TS, Avg: *r.Value, N: r.N})
-			}
+		for _, r := range t.shardRecs("agg-"+d, key, from, to) {
+			pts = append(pts, Point{TS: r.TS, Avg: *r.Value, N: r.N})
 		}
 	}
 	if len(pts) > 0 {
@@ -141,18 +139,12 @@ func (t *TDB) Query(key string, from, to int64, step int64) (pts []Point, src st
 		sort.Slice(pts, func(i, j int) bool { return pts[i].TS < pts[j].TS })
 		return pts, "agg", nil
 	}
-	// 2) 原始片：raw-YYYYMMDD-HH.jsonl（可能跨多片）
+	// 2) 原始片：raw-YYYYMMDD-HH.jsonl（可能跨多片；同样先查索引）
 	hours := hourSpan(from, to)
 	var raw []Point
 	for _, h := range hours {
-		recs, err := readRecords(filepath.Join(t.dir, "raw-"+h+".jsonl"))
-		if err != nil {
-			continue
-		}
-		for _, r := range recs {
-			if r.Key == key && r.TS >= from && r.TS <= to && r.Value != nil {
-				raw = append(raw, Point{TS: r.TS, Avg: *r.Value, N: 1})
-			}
+		for _, r := range t.shardRecs("raw-"+h, key, from, to) {
+			raw = append(raw, Point{TS: r.TS, Avg: *r.Value, N: 1})
 		}
 	}
 	if len(raw) == 0 {
@@ -189,6 +181,8 @@ func (t *TDB) Compact(now time.Time) (compacted int, removed int) {
 				continue
 			}
 			compacted += t.compactShard(filepath.Join(t.dir, name), now)
+			t.dropIndex(strings.TrimSuffix(name, ".jsonl"))
+			t.dropIndex("agg-" + time.UnixMilli(ts).Format("20060102"))
 			// 压实的可能正是当前写入片：关掉句柄并清 cur，下次 Append 会以同名新文件重开
 			if name == t.cur {
 				if f, ok := t.fh[name]; ok {
@@ -207,6 +201,83 @@ func (t *TDB) Compact(now time.Time) (compacted int, removed int) {
 		}
 	}
 	return compacted, removed
+}
+
+// ── 分片索引（M6）：key -> [minTs, maxTs] 落盘为 idx-<base>.json，Query 先查再决定开不开片 ──
+
+func (t *TDB) dropIndex(base string) {
+	delete(t.idx, base)
+	_ = os.Remove(filepath.Join(t.dir, "idx-"+base+".json"))
+}
+
+func (t *TDB) buildIndex(path string) map[string][2]int64 {
+	recs, err := readRecords(path)
+	m := map[string][2]int64{}
+	if err != nil {
+		return m
+	}
+	for _, r := range recs {
+		e, ok := m[r.Key]
+		if !ok {
+			e = [2]int64{r.TS, r.TS}
+		} else {
+			if r.TS < e[0] {
+				e[0] = r.TS
+			}
+			if r.TS > e[1] {
+				e[1] = r.TS
+			}
+		}
+		m[r.Key] = e
+	}
+	return m
+}
+
+func (t *TDB) writeIndex(base string, m map[string][2]int64) {
+	b, _ := json.Marshal(m)
+	_ = os.WriteFile(filepath.Join(t.dir, "idx-"+base+".json"), b, 0o644)
+}
+
+// loadIndex：内存 → 盘上 idx 文件 → 现场扫一遍建索引。live（当前写入片）每次现场建，避免用到过期 max。
+func (t *TDB) loadIndex(base, path string, live bool) map[string][2]int64 {
+	if live {
+		return t.buildIndex(path)
+	}
+	if m, ok := t.idx[base]; ok {
+		return m
+	}
+	if b, err := os.ReadFile(filepath.Join(t.dir, "idx-"+base+".json")); err == nil {
+		var m map[string][2]int64
+		if json.Unmarshal(b, &m) == nil {
+			t.idx[base] = m
+			return m
+		}
+	}
+	m := t.buildIndex(path)
+	t.idx[base] = m
+	t.writeIndex(base, m)
+	return m
+}
+
+// shardRecs 读一个分片里该键该区间的记录；索引说「无该键 / 区间不交」就整片跳过（不解析）。
+func (t *TDB) shardRecs(base, key string, from, to int64) []rec {
+	path := filepath.Join(t.dir, base+".jsonl")
+	if fi, err := os.Stat(path); err != nil || fi.Size() == 0 {
+		return nil
+	}
+	live := t.cur != "" && strings.TrimSuffix(t.cur, ".jsonl") == base
+	m := t.loadIndex(base, path, live)
+	if e, ok := m[key]; ok && (e[1] < from || e[0] > to) {
+		return nil
+	}
+	recs, _ := readRecords(path)
+	out := []rec{}
+	for _, r := range recs {
+		if r.Key == key && r.TS >= from && r.TS <= to && r.Value != nil {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (t *TDB) compactShard(path string, now time.Time) int {
