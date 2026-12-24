@@ -76,7 +76,7 @@ pulse-pro/
 ├── internal/model/        ← G.2 Sample/metricKey/能力清单 + store.go 时序环（3600 点/指标）
 ├── internal/provider/     ← E.3 抽象：provider.go 接口 + linux.go + mock.go
 ├── internal/server/       ← server.go（G.1 REST/agent）+ ws.go（RFC6455 + Hub）
-├── tools/                 ← ws_selftest.js：WS 订阅/退订/全订阅自检（零依赖，入参 `[port] [token]`）；shoot.sh：headless 截图存证（含编辑器机位）；m4-body.json：布局 POST 验收夹具
+├── tools/                 ← ws_selftest.js：WS 订阅/退订/全订阅自检（零依赖，入参 `[port] [token]`）；shoot.sh：headless 截图存证（含编辑器机位）；reverify.sh：接手复验一键脚本（gofmt/vet/build + REST 端点 + 布局往返 + WS 自检）；m4-body.json：布局 POST 验收夹具
 └── web/                   ← embed 前端：index.html / style.css / app.js / editor.js（M4 编辑器）/ layouts/（默认 + game/server/bigscreen 种子）
 ```
 
@@ -147,6 +147,7 @@ node tools/ws_selftest.js 8420 demo1234   # WS 订阅/退订/全订阅自检（�
 
 - `tools/ws_selftest.js`：hello → subscribe(单键) 验证按订阅过滤 → unsubscribe 验证静默+`unsubscribed` ack → subscribe(空)=全订阅 → 打印 `WS_OK`/`WS_FAIL`。用法 `node tools/ws_selftest.js [port] [token]`（默认 8420 demo1234）。入参是**端口号**，不是 URL。
 - `tools/shoot.sh`：四张截图存证（mock/linux × 亮/暗）写 `docs/shot-verify-*.png`；前置=双实例已起；chromium 用绝对路径（坑 7/8）。
+- `tools/reverify.sh`：接手一键复验（gofmt / `go vet` / build / 8 个 REST 端点 / 布局 POST→GET→DELETE 往返 / :8421 能力清单 / `ws_selftest.js`），末行打印 `REVERIFY_DONE`。用法 `wsl -d Ubuntu -- bash <工程路径>/tools/reverify.sh`。注意布局回读的参数是 `name=rv-test.json`（文件名）；`data:` 前缀只用于页面 `?layout=data:<name>.json`。
 
 ---
 
@@ -167,6 +168,7 @@ node tools/ws_selftest.js 8420 demo1234   # WS 订阅/退订/全订阅自检（�
 - 已知瞬态：linux 实例进程 CPU% 启动头几秒可 >100（snap 启动爆发 + lastProcTime/procPrev 节拍错配），数秒后收敛
 - §6 清理（2026-12-24）：调试日志改 `dbg()` + `-debug` 开关；unsubscribe 语义修复；`tools/ws_selftest.js` 在 mock 通过（单键过滤 / 静默+ack / 空 keys 全订阅）
 - 接手复验（2026-12-24 17:41，lead）：gofmt/vet/build 干净；双实例 healthz/metrics/processes/capabilities/agent snapshot/layouts/export 全通；`ws_selftest.js` WS_OK（单键过滤 3 帧 / unsubAck / 全订阅 22 键）；`shoot.sh` 四张 shot-verify 截图与 §0 口径一致（linux 功耗/温度=不可用、曲线区「暂无数据」占位、进程表 snapfuse 218.8% 即 §6.8 瞬态）
+- 接手复验 2（2026-12-24 17:53，lead）：`tools/reverify.sh` 全绿——gofmt 无输出、`go vet` 干净、`BUILD_OK`；mock :8420 的 healthz/metrics/processes/capabilities/agent snapshot/layouts/export/单布局 全 200；linux :8421 capabilities 200（`platform=linux`、`source=proc`）；布局 POST 200 → `?name=rv-test.json` GET 200（502 B）→ DELETE 200；`ws_selftest.js` `WS_OK`（单键 3 帧 / unsubAck true / 全订阅 22 键）。工作树干净，HEAD=c57f519
 - M4 验收（2026-12-24 17:48–17:50，lead）：编辑器渲染 overview-default 8 组件（值卡含「不可用」态、log_stream 行、stacked 占位标注 estimate=true、进程表）与 game-layout 7 组件（gauge 条式/热力/拓扑 ✓）；layouts 列表含 4 内嵌；`?name=` 全文 / POST / DELETE 往返通（夹具 `tools/m4-body.json`）；验收样例 L254「拖拽新增组合面板刷新后仍在」= POST 后 `?layout=data:m4-test.json` 可读回；headless 假象：进程表空 / 热力单桶 = 坑 6 定时器冻结，浏览器内 interval 重绘即有
 
 ---

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# 接手复验：格式化/静态检查/编译 + REST 端点 + WS 自检
+# 用法（WSL 内或宿主 wsl -d Ubuntu -- bash 本文件）
+set -u
+D=/mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro
+cd "$D" || exit 1
+export GOCACHE=/root/.cache/go-build
+export GOPATH=/root/go
+
+echo "== gofmt =="
+go fmt ./... >/dev/null 2>&1; gofmt -l .
+echo "== go vet =="
+go vet ./... 2>&1
+echo "== build =="
+go build -o /tmp/pulsed-reverify ./cmd/pulsed && echo "BUILD_OK"
+
+echo "== REST =="
+for u in \
+  "healthz" \
+  "api/v1/metrics?token=demo1234&keys=cpu.total.util" \
+  "api/v1/processes?token=demo1234" \
+  "api/v1/capabilities?token=demo1234" \
+  "api/v1/agent/snapshot?token=demo1234&compact=1" \
+  "api/v1/layouts?token=demo1234" \
+  "api/v1/export?token=demo1234&format=csv&keys=cpu.total.util" \
+  "api/v1/layouts?token=demo1234&name=game-layout.json" ; do
+  code=$(curl -s -o /tmp/rv.out -w '%{http_code}' -m 5 "http://127.0.0.1:8420/$u")
+  echo "$code  /$u  bytes=$(wc -c </tmp/rv.out)"
+done
+
+echo "== layouts POST/DELETE roundtrip =="
+curl -s -o /dev/null -w 'POST %{http_code}\n' -X POST "http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=rv-test" -d @"$D/tools/m4-body.json" -m 5
+curl -s -o /tmp/rv2.out -w 'GET %{http_code} bytes=%{size_download}\n' "http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=data%3Arv-test.json" -m 5
+curl -s -o /dev/null -w 'DEL %{http_code}\n' -X DELETE "http://127.0.0.1:8420/api/v1/layouts?token=demo1234&name=rv-test.json" -m 5
+
+echo "== linux provider (:8421) =="
+curl -s -o /tmp/rv3.out -w 'capabilities %{http_code} bytes=%{size_download}\n' "http://127.0.0.1:8421/api/v1/capabilities?token=wsltest" -m 5
+grep -o '"[a-z.]*": *"[a-z]*"' /tmp/rv3.out 2>/dev/null | head -3
+echo "== WS selftest =="
+node "$D/tools/ws_selftest.js" 8420 demo1234 2>&1 | tail -8
+echo "== REVERIFY_DONE =="
