@@ -9,21 +9,41 @@
   const TR = { "5min": 300000, "1h": 3600000, "6h": 21600000, "24h": 86400000, "7d": 604800000 };
   const GUTTER = 16, ROW_H = 128;
 
-  // B.6 组件库九类（M9 扩到 14 类时在此追加）
+  // B.6 组件库九类 + I.3 新增五类（M9 = 14 类）
   const TYPES = [
     ["value_card", "数值卡"], ["line", "折线图"], ["stacked_area", "堆叠面积图"],
     ["gauge", "仪表盘（条式，B.5 禁盘面）"], ["heatmap", "热力图"], ["topology", "拓扑图"],
     ["log_stream", "日志流"], ["process_table", "进程表"], ["sparkline", "迷你曲线"],
+    ["web_panel", "网页嵌入（iframe）"], ["webview_panel", "本地壳 WebView"],
+    ["snapshot_card", "快照卡片"], ["link_card", "链接卡片"], ["embed_widget", "官方 embed"],
   ];
   const DEF_SPAN = {
     value_card: 3, line: 8, stacked_area: 12, gauge: 4, heatmap: 6,
     topology: 4, log_stream: 4, process_table: 12, sparkline: 3,
+    web_panel: 6, webview_panel: 6, snapshot_card: 4, link_card: 3, embed_widget: 4,
   };
   const DEFAULT_KEY = {
     value_card: "cpu.total.util", line: "cpu.total.util", stacked_area: "power.process.estimate",
     gauge: "cooling.fan1.rpm", heatmap: "memory.used.percent", topology: "system.load1",
     log_stream: "system.alert.count", process_table: "process.all", sparkline: "cpu.total.util",
   };
+  // I.3 嵌入五类（无 metricKey，走 embed 配置）
+  const EMBED_TYPES = ["web_panel", "webview_panel", "snapshot_card", "link_card", "embed_widget"];
+  const EMBED_MODE = { web_panel: "iframe", webview_panel: "webview", snapshot_card: "snapshot", link_card: "link", embed_widget: "widget" };
+  // H.6 embedStatus → 图标/文字/色（状态色语义全局唯一且配图标/文字）
+  const EMBED_STATUS = {
+    embeddable: { ico: "✓", label: "可嵌", cls: "ok" },
+    embeddable_sameorigin: { ico: "◐", label: "仅同源", cls: "warn" },
+    needs_optin: { ico: "⚠", label: "需开启", cls: "warn" },
+    blocked: { ico: "✕", label: "拒嵌", cls: "danger" },
+    official_embed: { ico: "★", label: "官方嵌入", cls: "ok" },
+    mixed_content: { ico: "⚠", label: "混合内容", cls: "warn" },
+    auth_required: { ico: "🔒", label: "需登录", cls: "warn" },
+    unknown: { ico: "?", label: "未知", cls: "" },
+  };
+  // Flame Bar（附录 J）：组件级 barTexture 经 PP.barCfg 解析（FX 档位门控 + 布局/全局覆盖）
+  const flameCfg = (c) => (PP.barCfg ? PP.barCfg(c) : null);
+  const embedDom = (u) => { try { return new URL(u).host; } catch { return ""; } };
 
   const ed = {
     layout: null, names: [], activeName: "", sel: null, booted: false,
@@ -62,9 +82,12 @@
     if (c.type === "gauge") {
       const v = last(key), mx = Math.max(c.threshold?.danger || 0, v || 0, 1) * 1.2;
       const s = stColor(stOf(v, c.threshold));
+      const fc = flameCfg(c);
+      const pct = v == null ? 0 : Math.min(100, v / mx * 100);
       el.className = "ed-cbody ed-gauge";
       el.innerHTML = `<span class="num" style="font-size:22px;font-weight:800">${v == null ? "—" : fmtVal(v, c.metric.unit)} ${c.metric.unit || ""}</span>
-        <span class="track"><span class="fill" style="width:${v == null ? 0 : Math.min(100, v / mx * 100)}%;background:${s}"></span></span>
+        <span class="track"><span class="fill${fc ? " bt-fill bt-" + fc.preset : ""}" style="width:${pct}%;background:${fc ? "" : s}${fc ? `;--bt-i:${fc.intensity};--bt-speed:${fc.speed}` : ""}">${fc && fc.capGlow ? `<span class="bt-cap" style="--bt-i:${fc.intensity}"></span>` : ""}</span></span>
+        ${fc && fc.bindToValue ? `<span class="unit" style="font-size:9px;color:var(--text-secondary)">强度随数值</span>` : ""}
         <span class="unit" style="font-size:10px;color:var(--text-secondary)">${v == null ? "不可用" : "满标 " + fmtVal(mx, c.metric.unit)}</span>`;
       return;
     }
@@ -79,8 +102,10 @@
     if (c.type === "process_table") {
       const rows = ed.procs.slice(0, 12).map((p) =>
         `<tr><td class="num-col" style="text-align:left">${p.pid}</td><td>${p.name}</td><td class="num-col">${p.cpuPercent.toFixed(1)}</td><td class="num-col">${PP.fmtBytes(p.memRssBytes)}</td></tr>`).join("");
+      const fc = flameCfg(c);
       el.className = "ed-cbody";
-      el.innerHTML = `<table class="proc-table"><thead><tr><th>PID</th><th>名称</th><th class="num-col">CPU%</th><th class="num-col">RSS</th></tr></thead><tbody>${rows || `<tr><td colspan="4" class="empty">无进程数据</td></tr>`}</tbody></table>`;
+      el.innerHTML = `<table class="proc-table"><thead><tr><th>PID</th><th>名称</th><th class="num-col">CPU%</th><th class="num-col">RSS</th></tr></thead><tbody>${rows || `<tr><td colspan="4" class="empty">无进程数据</td></tr>`}</tbody></table>` +
+        (fc ? `<span class="bt-note">条内纹理 ${fc.preset}${fc.bindToValue ? " · 强度随数值" : ""}（J.7）</span>` : "");
       return;
     }
     if (c.type === "topology") {
@@ -98,10 +123,43 @@
           const hit = topoHit(c, re);
           const v = hit ? last(hit.metricKey) : null;
           if (nodes[i]) nodes[i].setAttribute("fill", topoCol(name, hit, v));
+          // N12：悬停实时数值——<title> 随 paintBody 逐拍更新
+          const tt = nodes[i] && nodes[i].querySelector("title");
+          if (tt) tt.textContent = `${name} · ${hit ? (v == null ? "—" : v.toFixed(1)) : "✕ 无 supported 键"}${hit ? " " + hit.metricKey : ""}`;
         });
         const center = el.querySelector(".topo-center");
         if (center) center.setAttribute("fill", colorOf(c));
       }
+      return;
+    }
+    // I.3 嵌入五类（Web 版：webview 自动降级 snapshot，I.8）
+    if (EMBED_TYPES.includes(c.type)) {
+      const e = c.embed || {};
+      let mode = e.mode || EMBED_MODE[c.type] || "iframe";
+      if (mode === "webview") mode = "snapshot"; // Web 版无壳 → 快照降级（I.8）
+      const st = e.status || "unknown";
+      const sm = EMBED_STATUS[st] || EMBED_STATUS.unknown;
+      const dom = embedDom(e.url);
+      el.className = "ed-cbody ed-embed";
+      const head = `<div class="embed-head"><span class="embed-dom" title="来源域名">${dom || "—"}</span>
+        <span class="embed-st ${sm.cls}" title="${esc(e.note || st)}">${sm.ico} ${sm.label}</span>
+        <button class="btn btn-xs ed-embed-reload" title="独立重载（I.3）">⟳</button>
+        <a class="btn btn-xs" href="${esc(e.url || "#")}" target="_blank" rel="noopener" title="打开原页">↗</a></div>`;
+      if (mode === "iframe" || mode === "widget") {
+        el.innerHTML = head + `<iframe class="embed-frame" loading="lazy" sandbox="${esc((e.sandbox || ["allow-scripts", "allow-forms"]).join(" "))}" allow="${esc(e.allow || "fullscreen")}" referrerpolicy="no-referrer" src="${esc(e.url || "about:blank")}"></iframe>`;
+      } else if (mode === "snapshot") {
+        el.innerHTML = head + `<div class="embed-snap"><img loading="lazy" alt="快照" src="/api/v1/embed/image?token=${encodeURIComponent(PP.getToken())}&url=${encodeURIComponent(e.url || "")}">
+          <span class="embed-snap-note">快照 · ${e.renderIntervalMs ? (e.renderIntervalMs / 1000) + "s 刷新" : "按需"} · <a href="${esc(e.url || "#")}" target="_blank" rel="noopener">打开原页</a></span></div>`;
+      } else {
+        el.innerHTML = head + `<a class="embed-link" href="${esc(e.url || "#")}" target="_blank" rel="noopener">
+          <span class="embed-link-ico">🔗</span><span><b>${esc(c.title || dom || "链接")}</b><br><span class="embed-link-desc">${esc(e.description || dom || "")}</span></span></a>`;
+      }
+      const rb = el.querySelector(".ed-embed-reload");
+      if (rb) rb.addEventListener("click", () => {
+        const fr = el.querySelector("iframe");
+        if (fr) fr.src = fr.src; // 独立重载，不拖垮其它组件（I.3）
+        else { const im = el.querySelector("img"); if (im) im.src = im.src; }
+      });
       return;
     }
     // 图类：line / stacked_area / heatmap / sparkline → canvas
@@ -344,7 +402,9 @@
       s += `<line x1="${TOPO_CX}" y1="${TOPO_CY}" x2="${x}" y2="${y}" stroke="${cssv("--border-subtle", "#242C3D")}" stroke-width="1"/>`;
       // FX-13：节点脉冲（2s，全部同 dur/begin → 同步；既有状态色不变）
       const pulse = fx13 ? `<animate attributeName="r" values="7;8.2;7" dur="2s" repeatCount="indefinite"/>` : "";
-      s += `<circle class="topo-node" cx="${x}" cy="${y}" r="7" fill="${col}">${pulse}</circle>`;
+      // N12：悬停实时数值（<title> 逐拍更新；状态色 + 图标/文字双提示）
+      const vTxt = hit ? (v == null ? "—" : v.toFixed(1)) : "✕ 无 supported 键";
+      s += `<circle class="topo-node" cx="${x}" cy="${y}" r="7" fill="${col}">${pulse}<title>${name} · ${vTxt}${hit ? " " + (hit.metricKey || "") : ""}</title></circle>`;
       s += `<text x="${x + 10}" y="${y + 3}" font-size="10" fill="${cssv("--text-secondary", "#8A93A6")}" font-family="monospace">${name}${hit ? " ✓" : " ✕"}</text>`;
       // FX-13：连线流光——光点沿中心→子域路径恒速移动（70px/s，dur 随线长）
       if (fx13) {
@@ -353,27 +413,32 @@
         s += `<circle class="topo-dot" r="2.2" fill="#fff" opacity="0.85"><animateMotion dur="${dur}s" repeatCount="indefinite" path="M ${TOPO_CX} ${TOPO_CY} L ${x.toFixed(1)} ${y.toFixed(1)}"/></circle>`;
       }
     });
-    s += `<circle class="topo-center" cx="${TOPO_CX}" cy="${TOPO_CY}" r="12" fill="${colorOf(c)}"/>`;
-    s += `<text x="${TOPO_CX}" y="${TOPO_CY + 3.5}" font-size="10" text-anchor="middle" fill="#fff" font-family="monospace">node</text></svg>`;
-    return s;
-  }
+      s += `<circle class="topo-center" cx="${TOPO_CX}" cy="${TOPO_CY}" r="12" fill="${colorOf(c)}"/>`;
+      s += `<text x="${TOPO_CX}" y="${TOPO_CY + 3.5}" font-size="10" text-anchor="middle" fill="#fff" font-family="monospace">node</text></svg>`;
+      return s;
+    }
 
   // ── 画布结构渲染（B.6 position：colStart/row/colSpan/rowSpan → CSS grid 放置） ──
   function renderCanvas() {
     const cv = $("#ed-canvas");
     cv.innerHTML = "";
     for (const c of ed.layout.components) {
-      const el = document.createElement("div");
-      el.className = "ed-comp" + (ed.sel === c.id ? " sel" : "");
-      el.dataset.id = c.id;
-      el.style.gridColumn = `${c.position.colStart} / span ${c.position.colSpan}`;
-      el.style.gridRow = `${c.position.row} / span ${c.position.rowSpan}`;
-      el.innerHTML = `<div class="ed-head"><span class="ed-title">${c.title || c.id}</span>
-        <span class="ed-type">${c.type}</span><button class="ed-del-comp" title="删除组件">×</button></div>
-        <div class="ed-cbody"></div><div class="ed-rs" title="拖拽改尺寸（吸附 spanAllowed）"></div>`;
-      cv.appendChild(el);
-      bindComp(el, c);
-      paintBody(el.querySelector(".ed-cbody"), c);
+      // B.6 repeat：重复阵列（1–4 份，colSpan 连续排布，12 列钳制）
+      const rep = Math.max(1, Math.min(4, c.repeat || 1));
+      for (let ri = 0; ri < rep; ri++) {
+        const colStart = c.position.colStart + ri * c.position.colSpan;
+        const el = document.createElement("div");
+        el.className = "ed-comp" + (ed.sel === c.id ? " sel" : "");
+        el.dataset.id = c.id;
+        el.style.gridColumn = `${colStart} / span ${c.position.colSpan}`;
+        el.style.gridRow = `${c.position.row} / span ${c.position.rowSpan}`;
+        el.innerHTML = `<div class="ed-head"><span class="ed-title">${c.title || c.id}</span>
+          <span class="ed-type">${c.type}</span><button class="ed-del-comp" title="删除组件">×</button></div>
+          <div class="ed-cbody"></div><div class="ed-rs" title="拖拽改尺寸（吸附 spanAllowed）"></div>`;
+        cv.appendChild(el);
+        bindComp(el, c);
+        paintBody(el.querySelector(".ed-cbody"), c);
+      }
     }
     paintProps();
   }
@@ -460,16 +525,32 @@
       el.classList.toggle("sel", el.dataset.id === ed.sel);
   }
 
-  // ── 属性面板（4.10：指标/颜色/单位/时间范围/阈值线） ──
+  // ── 属性面板（4.10：指标/颜色/单位/时间范围/阈值线；M9：I.3 嵌入字段 + J.7 barTexture） ──
   function paintProps() {
     const box = $("#ed-props");
     const c = ed.layout.components.find((x) => x.id === ed.sel);
     box.hidden = !c;
     if (!c) { box.innerHTML = ""; return; }
     const p = c.position;
+    const isEmbed = EMBED_TYPES.includes(c.type);
+    const e = c.embed || {};
+    const barTypes = ["gauge", "value_card", "process_table"]; // J.7：仅条状类允许 barTexture
     box.innerHTML = `<span class="ed-props-title">属性 · ${c.type}</span>
       <span class="ed-metric">id=${c.id} · col ${p.colStart}+${p.colSpan} · row ${p.row}+${p.rowSpan}</span>
-      <label>标题<input data-f="title" value="${esc(c.title)}"></label>
+      <label>标题<input data-f="title" value="${esc(c.title)}"></label>` +
+      `<label>repeat<select data-f="rep">${[1, 2, 3, 4].map((n) => `<option value="${n}"${n === (c.repeat || 1) ? " selected" : ""}>${n}</option>`).join("")}</select></label>` +
+      (isEmbed ? `
+      <label>embed.url<input data-f="eurl" value="${esc(e.url || "")}" placeholder="https://…（须命中 allowlist）"></label>
+      <label>mode<select data-f="emode">${["iframe", "webview", "snapshot", "link", "widget"].map((m) => `<option${m === (e.mode || EMBED_MODE[c.type]) ? " selected" : ""}>${m}</option>`).join("")}</select></label>
+      <label>status<select data-f="estatus">${Object.keys(EMBED_STATUS).map((s) => `<option value="${s}"${s === (e.status || "unknown") ? " selected" : ""}>${s}</option>`).join("")}</select></label>
+      <label>sandbox<input data-f="esandbox" value="${esc((e.sandbox || []).join(" "))}" placeholder="allow-scripts allow-forms"></label>
+      <label>allow<input data-f="eallow" value="${esc(e.allow || "fullscreen")}"></label>
+      <label>refreshMs<input data-f="erefresh" type="number" step="100" value="${e.refreshMs ?? 0}"></label>
+      <label>renderIntervalMs<input data-f="erender" type="number" step="1000" value="${e.renderIntervalMs ?? 30000}"></label>
+      <label><input data-f="eopen" type="checkbox" ${e.openOriginal !== false ? "checked" : ""}>打开原页</label>
+      <label><input data-f="epause" type="checkbox" ${e.pauseWhenHidden !== false ? "checked" : ""}>不可见暂停</label>
+      <button class="btn btn-xs" data-f="eprobe">探测嵌入许可（H.6）</button>
+      ` : `
       <label>metricKey<input data-f="key" list="ed-keys" value="${esc(c.metric.key)}">
         <datalist id="ed-keys">${Array.from(PP.state.caps.keys()).map((k) => `<option value="${k}">`).join("")}</datalist></label>
       <label>aggregate<select data-f="agg">${["last", "avg", "sum", "max", "min"].map((a) => `<option${a === (c.metric.aggregate || "last") ? " selected" : ""}>${a}</option>`).join("")}</select></label>
@@ -479,12 +560,37 @@
       <label>warn<input data-f="warn" type="number" step="any" value="${c.threshold?.warn ?? 0}"></label>
       <label>danger<input data-f="danger" type="number" step="any" value="${c.threshold?.danger ?? 0}"></label>
       <label>阈值线<input data-f="line" type="checkbox" ${c.threshold?.line ? "checked" : ""}></label>
+      `) +
+      (barTypes.includes(c.type) ? `
+      <span class="ed-props-sep">Flame Bar 条内纹理（附录 J）</span>
+      <label>preset<select data-f="btpreset">${["off", "flame", "magma", "energy", "embers", "liquid", "arc", "stripes", "heat"].map((p) => `<option value="${p}"${p === (c.barTexture?.preset || "off") ? " selected" : ""}>${p}</option>`).join("")}</select></label>
+      <label>intensity<input data-f="btintensity" type="number" step="0.1" min="0" max="1" value="${c.barTexture?.intensity ?? 0.6}"></label>
+      <label>speed<input data-f="btspeed" type="number" step="0.1" min="0.2" max="2" value="${c.barTexture?.speed ?? 1}"></label>
+      <label><input data-f="btbind" type="checkbox" ${c.barTexture?.bindToValue ? "checked" : ""}>强度随数值（J.5 bindToValue）</label>
+      <label><input data-f="btcap" type="checkbox" ${c.barTexture?.capGlow !== false ? "checked" : ""}>端点燃烧帽（FX-26）</label>
+      ` : "") +
+      `
       <label>refreshMs<input data-f="refresh" type="number" step="100" value="${c.refreshMs ?? 1000}"></label>
       <label>description<input data-f="desc" value="${esc(c.description || "")}"></label>`;
     box.oninput = (ev) => {
       const f = ev.target.dataset.f; if (!f) return;
       const v = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value;
-      if (f === "title") c.title = v;
+      if (f === "title") { c.title = v; renderCanvas(); return; }
+      else if (f === "rep") { c.repeat = +v; renderCanvas(); return; }
+      else if (f === "eurl") { c.embed.url = v; paintAll(); }
+      else if (f === "emode") { c.embed.mode = v; paintAll(); }
+      else if (f === "estatus") { c.embed.status = v; paintAll(); }
+      else if (f === "esandbox") { c.embed.sandbox = String(v).split(/\s+/).filter(Boolean); paintAll(); }
+      else if (f === "eallow") { c.embed.allow = v; paintAll(); }
+      else if (f === "erefresh") { c.embed.refreshMs = +v; }
+      else if (f === "erender") { c.embed.renderIntervalMs = +v; paintAll(); }
+      else if (f === "eopen") { c.embed.openOriginal = v; }
+      else if (f === "epause") { c.embed.pauseWhenHidden = v; }
+      else if (f === "btpreset") { c.barTexture = c.barTexture || {}; c.barTexture.preset = v; paintAll(); }
+      else if (f === "btintensity") { c.barTexture = c.barTexture || {}; c.barTexture.intensity = +v; paintAll(); }
+      else if (f === "btspeed") { c.barTexture = c.barTexture || {}; c.barTexture.speed = +v; paintAll(); }
+      else if (f === "btbind") { c.barTexture = c.barTexture || {}; c.barTexture.bindToValue = v; paintAll(); }
+      else if (f === "btcap") { c.barTexture = c.barTexture || {}; c.barTexture.capGlow = v; paintAll(); }
       else if (f === "key") c.metric.key = v;
       else if (f === "agg") c.metric.aggregate = v;
       else if (f === "unit") c.metric.unit = v;
@@ -496,8 +602,18 @@
       else if (f === "refresh") c.refreshMs = +v;
       else if (f === "desc") c.description = v;
       paintAll();
-      if (f === "title") renderCanvas(); // 标题在画布结构里需重建；属性面板独立，不丢焦点
     };
+    const probe = box.querySelector("[data-f=eprobe]");
+    if (probe) probe.addEventListener("click", async () => {
+      if (!c.embed.url) { status("先填 embed.url"); return; }
+      try {
+        const r = await PP.api("/api/v1/embed/probe?url=" + encodeURIComponent(c.embed.url));
+        c.embed.status = r.embed.status; c.embed.note = r.embed.note;
+        if (r.embed.suggestedMode) c.embed.mode = r.embed.suggestedMode === "widget" ? "widget" : r.embed.suggestedMode;
+        paintAll();
+        status(`探测 ${r.embed.status} → ${r.embed.suggestedMode}（${(r.embed.note || "").slice(0, 40)}）`);
+      } catch (err) { status("探测失败：" + err.message); }
+    });
   }
   const esc = (s) => String(s).replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
@@ -517,7 +633,20 @@
     for (const c of comps) row = Math.max(row, c.position.row + c.position.rowSpan);
     const n = comps.filter((c) => c.type === type).length + 1;
     const key = DEFAULT_KEY[type] && capSup(DEFAULT_KEY[type]) ? DEFAULT_KEY[type] : firstSupportedKey();
-    const c = {
+    const isEmbed = EMBED_TYPES.includes(type);
+    const c = isEmbed ? {
+      id: type + "-" + n + "-" + Date.now().toString(36), type,
+      title: (TYPES.find((x) => x[0] === type) || [type, type])[1] + " " + n,
+      metric: { key: "cpu.total.util", aggregate: "last", unit: "", processAttribution: false },
+      position: { colStart: 1, row, colSpan: DEF_SPAN[type], rowSpan: 1 },
+      color: "--data-1", timeRange: "5min",
+      threshold: { warn: 0, danger: 0, line: false },
+      refreshMs: 1000, description: "",
+      // I.3/I.4：嵌入配置（mode 由类型给出，status 探测后填；Web 版 webview 降级 snapshot）
+      embed: { mode: EMBED_MODE[type], url: "", status: "unknown", source: typSource(type),
+        sandbox: ["allow-scripts", "allow-forms"], allow: "fullscreen",
+        refreshMs: 0, pauseWhenHidden: true, renderIntervalMs: 30000, openOriginal: true },
+    } : {
       id: type + "-" + n + "-" + Date.now().toString(36), type,
       title: (TYPES.find((x) => x[0] === type) || [type, type])[1] + " " + n,
       metric: { key, aggregate: "last", unit: unitOf(key), processAttribution: type === "stacked_area" || type === "process_table" },
@@ -529,6 +658,9 @@
     comps.push(c);
     ed.sel = c.id;
     renderCanvas();
+  }
+  function typSource(t) {
+    return { webview_panel: "webview", snapshot_card: "snapshot", embed_widget: "official_widget", link_card: "link" }[t] || "iframe";
   }
   function unitOf(k) {
     const e = PP.state.caps.get(k);
@@ -553,6 +685,7 @@
     const file = name.replace(/^data:/, "");
     const res = await fetch(tokenUrl("/api/v1/layouts?name=" + encodeURIComponent(file))).then((r) => r.json());
     ed.layout = normalize(res);
+    if (PP.setLayoutFlair) PP.setLayoutFlair(ed.layout.flair || null); // N3/J.7：布局 flair → 运行时
     ed.sel = null;
     $("#ed-layout").value = name;
     renderCanvas();
@@ -575,6 +708,14 @@
   async function save() {
     const L = ed.layout;
     L.version = (L.version || 1) + 1;
+    // N3（F.6）：flair 回写布局 JSON——运行时特效档位/overrides/barTexture 随布局保存
+    L.flair = L.flair || {};
+    if (PP.fxState) {
+      const st = PP.fxState();
+      L.flair.level = st.level;
+      L.flair.overrides = st.overrides;
+      if (st.barTexture) L.flair.barTexture = st.barTexture;
+    }
     const r = await fetch(tokenUrl("/api/v1/layouts?name=" + encodeURIComponent(L.layoutId)),
       { method: "POST", body: JSON.stringify(L) }).then((r) => r.json());
     status(r.saved ? `已保存 ${r.saved} v${L.version}` : "保存失败");

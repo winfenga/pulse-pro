@@ -41,6 +41,7 @@
 | **§6 遗留清理** | ✅（2026-12-24 22:4x–23:05）pull per-node token + Ingest 同 nodeId 复用；TDB node 维度（多机历史落盘 + Query node 过滤 + 前端 node 下拉）；replay Processes 逐拍语义写明；#16④ 防火墙 Allow 往返重拍 Windows 截图；余项证据性关闭（§5 清理轮） |
 | **SRS 逐条核对** | ✅（2026-12-24 23:3x–23:5x）SRS 1359 行 vs 实现 + 三实例全量核对：报告 `docs/SRS-CHECK.md`；新修 N1（linux caps `cpu.coreN` 键带 /proc/stat 余数，`tools/srs-check.sh` 验证）；新记 N2–N19（第 5 章开销超标 linux ~95%/win 9.5%、flair 回写、B.7 页面、ARIA、WS 帧、agent 信封等） |
 | **接手复验 6 + N20** | ✅（2026-12-25 11:2x–11:5x）reverify 全绿（gofmt/vet/build/test + REST 200×12 + 布局往返 + `WS_OK` 26 键）；**N20**：linux :8421 总 CPU 161%（tracefs 计数 goroutine 常驻扫描，N2 只量了 tick 口径）→ **已修**：`/proc/stat` ctxt 差分替代 trace_pipe 扫描（source=proc），总 CPU **161%→1%**，同刻值与 tracefs/vmstat 一致 → §6.18 |
+| **M9 embed + B.7 + Flame Bar** | ✅（2026-12-25）后端：embed 探测 H.6（allowlist/sandbox/降级链 webview→snapshot/official）+ snapshot/image + control（admin+confirm+audit+control_ack）+ set_interval 自适应基线 + export prometheus/pdf + WS capabilities/control_ack/error 帧 + layout v2 normalize；前端：组件库 14 类 + embed 五类渲染/探测按钮 + B.7 三页（单机四分区含 Fan RPM 右轴/进程下钻树+贡献+合成日志/多机卡片网格+侧滑 384px）+ N18 Sparkline·全局搜索·骨架屏 + N13 虚拟滚动 + N14 ARIA·高对比 + N10 双轴·单位偏好·repeat + N19 <24fps 降级 + Flame Bar FX-18~26（CSS 8 预设 + FX-26 燃烧帽 + J.5/J.7 三层解析）+ N3 flair 回写；存证 `docs/shot-m9-*.png` + `tools/m9-{verify,fe,shot2,zoom,probe,dom}.sh`；SRS-CHECK §1.4/1.8/2/3 同步 |
 
 ---
 
@@ -379,7 +380,7 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 | M6 | eBPF 下钻 + 会话录制回放 + 打包发布 | ✅（eBPF 探测 + tracefs 计数；attach 类待原生；Dockerfile/Makefile/install 就绪，镜像待有 docker 验） |
 | M7 | WindowsProvider（PDH/ETW/WMI/D3DKMT/LHM） | ✅（§5-M7；ETW attach 类与 D3DKMT perf 如实遗留 §6.16） |
 | M8 | 安装包/服务/托盘 | ✅（N4：deb/rpm/AppImage 往返 + AUR 草案；MSI/便携 ZIP 往返；winget/choco/scoop 清单草案；systemd + SCM 服务；-tray；GPLv3 LICENSE；uninstall.ps1；开销终测见 §10 与 docs/packaging.md） |
-| M9/M10 | 14 类组件 + embed 探测降级 + 本地壳多视图 | ⬜ |
+| M9/M10 | 14 类组件 + embed 探测降级 + 本地壳多视图 | 🔶 M9 ✅（embed 14 类 + 探测降级 + B.7 三页 + N3/N7/N10/N12/N13/N14/N18/N19 + Flame Bar J + flair 回写）；M10 壳 ⬜ |
 | M11/M12 | pulse-run/pulse-tee + cast 协议与面板 | ⬜ |
 | M13/M14 | Agent 快照层 ✅ 骨架 + MCP 工具集 | 🔶 骨架 |
 
@@ -392,6 +393,7 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 - 未跟踪噪音：`/pulsed` 二进制、`data/`、`*.log`（.gitignore 已列）
 - 2026-12-24：`.gitignore` `pulsed` → `/pulsed`——原模式连 `cmd/pulsed/` 目录一起吞，`main.go` 从未进过 git；已修复并随本轮提交入库
 - 2026-12-25：M8 N4 提交 `25b0b2f`（packaging/* + tools/pkb-* + pkgicon + uninstall.ps1 + docs/packaging.md + .gitignore 增补 + 本文件/SRS-CHECK 更新）
+- 2026-12-25：M9 后端 `d0fb7f2`/`395e803`（m9.go + server 路由/WS 帧 + model EmbedInfo + main interval 基线 + Sessions.List 字节扫）；M9 前端本轮提交（web/{index.html,app.js,editor.js,style.css} + docs/shot-m9-* + tools/m9-* + SRS-CHECK/HANDOVER）
 
 ---
 

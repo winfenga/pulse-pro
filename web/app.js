@@ -3,9 +3,29 @@
   "use strict";
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
+  window.addEventListener("error", (e) => {
+    window.__err = (window.__err || "") + " " + (e.filename || "").split("/").pop() + ":" + e.lineno + " " + e.message;
+    try { document.title = "ERR " + window.__err; } catch {}
+  });
 
   const params = new URLSearchParams(location.search);
   let token = params.get("token") || localStorage.getItem("pulse_token") || "";
+  if (params.get("probe")) setTimeout(() => {
+    const ids = ["sec-overview", "sec-attribution", "sec-processes", "sec-capabilities", "sec-agent",
+      "sec-nodes", "sec-history", "sec-sessions", "sec-detail", "sec-drill", "sec-editor"];
+    let j = ids.map((i) => {
+      const el = document.getElementById(i);
+      return i + "=" + (el ? Math.round(el.getBoundingClientRect().top + scrollY) + "/" + Math.round(el.offsetHeight) : "?");
+    }).join(" ");
+    j += " docheight=" + document.documentElement.scrollHeight;
+    j += " edcomps=" + document.querySelectorAll("#ed-canvas .ed-comp").length;
+    j += " lvl=" + (window.PP ? PP.fxState().level : "?");
+    j += " ls=" + (localStorage.getItem("pulse_bartexture") || "-");
+    j += " bt=" + (window.PP && PP.barCfg ? JSON.stringify(PP.barCfg({ barTexture: JSON.parse(localStorage.getItem("pulse_bartexture") || "null") })) : "?");
+    j += " err=" + (window.__err || "-");
+    const d = document.createElement("div");
+    d.id = "probe-out"; d.textContent = j; document.body.append(d);
+  }, 1200);
 
   const state = {
     ws: null, reconnects: 0, live: false,
@@ -37,7 +57,12 @@
     "#kpi-ctemp": "cooling.cpu.temp_c", "#kpi-gtemp": "gpu.0.temp_c",
   };
 
+  // N10（2.5）：单位偏好 —— localStorage pulse_units：auto/GB/MB/KB（顶栏 select）
+  let unitsPref = localStorage.getItem("pulse_units") || "auto";
   function fmtBytes(b) {
+    if (unitsPref === "GB") return (b / 2 ** 30).toFixed(2) + " GB";
+    if (unitsPref === "MB") return (b / 2 ** 20).toFixed(0) + " MB";
+    if (unitsPref === "KB") return (b / 2 ** 10).toFixed(0) + " KB";
     if (b >= 2 ** 30) return (b / 2 ** 30).toFixed(1) + " GB";
     if (b >= 2 ** 20) return (b / 2 ** 20).toFixed(0) + " MB";
     return (b / 2 ** 10).toFixed(0) + " KB";
@@ -229,6 +254,7 @@
       { key: cpuT, color: cssv("--data-2", "#0077BB"), label: "CPU °C" },
       { key: gpuT, color: cssv("--data-error", "#EE6677"), label: "GPU °C" },
     ], "C", 75, 90);
+    drawSparks(); // N18：KPI 卡内 Sparkline（90 点窗口）
   }
 
   function windowed(key) {
@@ -255,30 +281,55 @@
       }
     }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const W = canvas.clientWidth || 800, H = 320;
+    const W = canvas.clientWidth || 800, H = canvas.clientHeight || 320;
     canvas.width = W * dpr; canvas.height = H * dpr;
     const ctx = canvas.getContext("2d");
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, W, H);
-    const padL = 44, padB = 20, padT = 26, padR = 10;
+    const padL = 44, padB = 20, padT = 26;
+    // N10（B.5）：混合单位双轴 —— series.axis==="r" 走右轴（独立刻度 + 右侧刻度文字）
+    const rightSeries = series.filter((s) => s.axis === "r");
+    const leftSeries = series.filter((s) => s.axis !== "r");
+    const padR = rightSeries.length ? 46 : 10;
     const all = [];
     for (const s of series) all.push(...windowed(s.key));
-    let lo = 0, hi = 100;
-    if (all.length) {
-      lo = Math.min(...all.map((p) => p.v)); hi = Math.max(...all.map((p) => p.v));
-      if (hi - lo < 1e-6) hi = lo + 1;
-      const pad = (hi - lo) * 0.15; lo -= pad; hi += pad;
-      if (lo > 0 && warn == null) lo = 0;
-    }
+    const scaleOf = (ss) => {
+      const pts = [];
+      for (const s of ss) pts.push(...windowed(s.key));
+      let lo = 0, hi = 100;
+      if (pts.length) {
+        lo = Math.min(...pts.map((p) => p.v)); hi = Math.max(...pts.map((p) => p.v));
+        if (hi - lo < 1e-6) hi = lo + 1;
+        const pad = (hi - lo) * 0.15; lo -= pad; hi += pad;
+        if (lo > 0 && warn == null) lo = 0;
+      }
+      return { lo, hi };
+    };
+    const LS = scaleOf(leftSeries.length ? leftSeries : series);
+    const RS = rightSeries.length ? scaleOf(rightSeries) : null;
+    const lo = LS.lo, hi = LS.hi, rlo = RS ? RS.lo : 0, rhi = RS ? RS.hi : 1;
+    const yOf = (s, v) => {
+      const sc = s.axis === "r" && RS ? { lo: rlo, hi: rhi } : { lo, hi };
+      return padT + (H - padT - padB) * (sc.hi - v) / (sc.hi - sc.lo);
+    };
     // 网格（仅水平、1px 描边色，随主题）
     ctx.strokeStyle = cssv("--border-subtle", "#242C3D"); ctx.lineWidth = 1;
     ctx.font = "12px ui-monospace, Menlo, Consolas, monospace";
     ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    // N10：大数量级刻度紧凑化（bps 等原始值 1.4e8 不撑爆轴）
+    const fmtTick = (v) => Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(1) + "G"
+      : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(1) + "M"
+      : Math.abs(v) >= 1e4 ? (v / 1e3).toFixed(0) + "k" : v.toFixed(Math.abs(v) >= 100 ? 0 : 1);
     for (let i = 0; i <= 4; i++) {
       const y = padT + (H - padT - padB) * i / 4;
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
-      const val = hi - (hi - lo) * i / 4;
-      ctx.fillText(val.toFixed(val >= 100 ? 0 : 1), 4, y + 4);
+      ctx.fillText(fmtTick(hi - (hi - lo) * i / 4), 4, y + 4);
+    }
+    if (RS) {
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (H - padT - padB) * i / 4;
+        ctx.fillText(fmtTick(rhi - (rhi - rlo) * i / 4), W - padR + 4, y + 4);
+      }
     }
     const drawTh = (tv, col, label) => {
       if (tv == null || tv < lo || tv > hi) return;
@@ -302,14 +353,14 @@
         if (fxOn("FX-10")) { ctx.shadowBlur = 8; ctx.shadowColor = s.color; }
         pts.forEach((p, i) => {
           const x = padL + (W - padL - padR) * (p.ts - t0) / span;
-          const y = padT + (H - padT - padB) * (hi - p.v) / (hi - lo);
+          const y = yOf(s, p.v);
           i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
         });
         ctx.stroke();
         if (fxOn("FX-10")) ctx.shadowBlur = 0;
         const lp = pts[pts.length - 1];
         const x = padL + (W - padL - padR) * (lp.ts - t0) / span;
-        const y = padT + (H - padT - padB) * (hi - lp.v) / (hi - lo);
+        const y = yOf(s, lp.v);
         ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill();
         fx11Pts.push({ x, y, color: s.color, ts: lp.ts });
       }
@@ -339,9 +390,10 @@
     }
     ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
     ctx.fillText(unit || "", padL, H - 6);
+    if (RS) ctx.fillText(rightSeries.map((s) => s.unit || "").join("/"), W - padR + 4, H - 6);
     // FX-11（F.3）：最新点 350ms 涟漪扩散；高频模式（≤100ms）自动禁用避免刷屏。
     // 按最新 ts 去重：同一数据帧只起一圈。
-    if (fxOn("FX-11") && prog >= 1 && (state.wsIntervalMs || 1000) > 100 && fx11Pts.length) {
+    if (fxOn("FX-11") && prog >= 1 && (state.wsIntervalMs || 1000) > 100 && fx11Pts.length && !fxPerf.degraded) {
       let mxTs = -Infinity;
       for (const p of all) if (p.ts > mxTs) mxTs = p.ts;
       if (canvas._fx11Ts !== mxTs) {
@@ -387,26 +439,44 @@
     }).catch(() => {});
   }
 
-  // ── 进程表（2s 轮询；B.3 等宽右对齐） ──
+  // ── 进程表（2s 轮询；B.3 等宽右对齐；N13 虚拟滚动；J.7 Flame Bar 条内纹理） ──
+  const PROC_ROW_H = 28;
   async function loadProcs() {
     try {
       const res = await api("/api/v1/processes");
       const sortKey = ($("#proc-sort") || {}).value || "cpuPercent";
       const val = (p) => sortKey === "ioTotal"
         ? ((p.ioReadBytes || 0) + (p.ioWriteBytes || 0)) : (p[sortKey] || 0);
-      const list = (res.processes || []).slice().sort((a, b) => val(b) - val(a)).slice(0, 60);
-      const rows = list.map((p) =>
-        `<tr><td class="num-col" style="text-align:left">${p.pid}</td>
+      state.procList = (res.processes || []).slice().sort((a, b) => val(b) - val(a));
+      state.procFlame = barCfg({ barTexture: globalBt() || (flairSrc && flairSrc.barTexture) || null });
+      renderProcWindow();
+    } catch { /* 断连时保留旧表 */ }
+  }
+  function procRow(p) {
+    const fc = state.procFlame;
+    const bar = fc ? `<span class="track bt-mini" title="J.7 ${fc.preset}"><span class="fill bt-fill bt-${fc.preset}" style="width:${Math.min(100, p.cpuPercent)}%;--bt-i:${fc.intensity};--bt-speed:${fc.speed}"></span></span>` : "";
+    return `<tr><td class="num-col" style="text-align:left">${p.pid}</td>
          <td>${p.name}</td>
-         <td class="num-col">${p.cpuPercent.toFixed(1)}</td>
+         <td class="num-col">${p.cpuPercent.toFixed(1)}${bar}</td>
          <td class="num-col">${fmtBytes(p.memRssBytes)}</td>
          <td class="num-col">${p.memPssBytes ? fmtBytes(p.memPssBytes) : "—"}</td>
          <td class="num-col">${p.threads || 0}</td>
          <td class="num-col">${fmtBytes((p.ioReadBytes || 0) + (p.ioWriteBytes || 0))}</td>
-         <td title="${(p.cmdline || "").replace(/"/g, "&quot;")}">${p.cmdline || ""}</td></tr>`);
-      $("#proc-table tbody").innerHTML = rows.length ? rows.join("")
-        : `<tr><td colspan="8" class="empty">无进程数据</td></tr>`;
-    } catch { /* 断连时保留旧表 */ }
+         <td title="${(p.cmdline || "").replace(/"/g, "&quot;")}">${p.cmdline || ""}</td></tr>`;
+  }
+  // N13：虚拟滚动 —— 480px 容器只渲染可见窗口 + 上下占位行（行高锁定 PROC_ROW_H）
+  function renderProcWindow() {
+    const wrap = $("#proc-wrap"), tb = $("#proc-table tbody");
+    if (!wrap || !tb) return;
+    const list = state.procList || [];
+    if (!list.length) { tb.innerHTML = `<tr><td colspan="8" class="empty">无进程数据</td></tr>`; return; }
+    const vis = Math.ceil((wrap.clientHeight || 480) / PROC_ROW_H) + 6;
+    const start = Math.max(0, Math.floor(wrap.scrollTop / PROC_ROW_H) - 3);
+    const end = Math.min(list.length, start + vis);
+    let html = start ? `<tr class="vt-spacer" style="height:${start * PROC_ROW_H}px"></tr>` : "";
+    html += list.slice(start, end).map(procRow).join("");
+    if (end < list.length) html += `<tr class="vt-spacer" style="height:${(list.length - end) * PROC_ROW_H}px"></tr>`;
+    tb.innerHTML = html;
   }
 
   // ── 告警（2.3 / L.3：分级 + 图标/文字 + 人话解释 + 静音） ──
@@ -498,6 +568,8 @@
       });
       $("#node-table tbody").innerHTML = rows.length ? rows.join("")
         : `<tr><td colspan="13" class="empty">无节点（汇总未启用时用「添加」手动接一台）</td></tr>`;
+      state.nodeList = nodes;
+      renderNodeCards(nodes, res.self); // B.7 多机卡片网格（点卡片 → 侧滑面板）
     } catch { /* 断连保留旧表 */ }
   }
 
@@ -561,6 +633,7 @@
       flipKpi(el, text, num);
       return;
     }
+    el.classList.remove("skeleton"); // N18：首帧数据到 → 撤骨架屏
     if (!fxOn("FX-01")) { el.textContent = text; return; }
     const from = parseFloat(el.dataset.v);
     const to = num;
@@ -617,6 +690,8 @@
     if (FX_HOLD) document.documentElement.classList.add("fx-hold"); // 截图模式：关 FX-02 进场（headless 动画时间线不随虚拟时间走）
     const b = $("#btn-fx");
     if (b) b.textContent = "FX " + fx.level;
+    const ft = $("#fx-tier");
+    if (ft) ft.textContent = fx.level + (fxPerf.degraded ? " · 降级" : "");
     let i = 0;
     for (const el of $$(".card, .kpi-card")) el.style.setProperty("--fx-i", String(i++));
     if (fxOn("FX-06")) fxStartBg(); else fxStopBg();
@@ -632,7 +707,7 @@
     let parts = null;
     const loop = (t) => {
       fx.raf = requestAnimationFrame(loop);
-      if (t - fx.lastDraw < 33) return;
+      if (t - fx.lastDraw < (fxPerf.degraded ? 66 : 33)) return; // N19：降级 → 背景 15fps
       fx.lastDraw = t;
       const W = innerWidth, H = innerHeight;
       cv.width = W; cv.height = H;
@@ -643,7 +718,7 @@
       ctx.lineWidth = 1;
       for (let x = -48 + off; x < W; x += 48) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
       for (let y = -48 + off; y < H; y += 48) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-      if (!parts) parts = Array.from({ length: 120 }, () => ({
+      if (!parts) parts = Array.from({ length: fxPerf.degraded ? 40 : 120 }, () => ({ // N19：粒子 120→40
         x: Math.random() * W, y: Math.random() * H,
         vx: (Math.random() - .5) * .12, vy: (Math.random() - .5) * .12 }));
       ctx.fillStyle = cssv("--data-1", "#33BBEE");
@@ -686,6 +761,367 @@
     d.textContent = text;
     box.append(d);
     setTimeout(() => d.remove(), 4000);
+  }
+
+  // ── M9 前端：Flame Bar（附录 J FX-18~26）+ N3/N10/N13/N14/N18/N19 + B.7 页面 ──
+  // J.5/J.7 barTexture 三层解析：组件级 > 全局（localStorage pulse_bartexture）> 布局 flair；
+  // FX 档位门控：off→null · subtle→energy/stripes · cinematic→全 8 预设；FX-26 端点燃烧帽随 capGlow。
+  const FLAME_PRESETS = ["flame", "magma", "energy", "embers", "liquid", "arc", "stripes", "heat"];
+  const FLAME_ALLOW = { off: [], subtle: ["energy", "stripes"], cinematic: FLAME_PRESETS };
+  let flairSrc = null; // 当前布局 flair（editor.js loadLayout → PP.setLayoutFlair）
+  function layoutFlair() { return flairSrc; }
+  function globalBt() {
+    try { return JSON.parse(localStorage.getItem("pulse_bartexture") || "null"); } catch { return null; }
+  }
+  function barCfg(c) {
+    const bt = (c && c.barTexture && c.barTexture.preset && c.barTexture.preset !== "off") ? c.barTexture
+      : (globalBt() || (flairSrc && flairSrc.barTexture) || null);
+    if (!bt || !bt.preset || bt.preset === "off") return null;
+    if (!FLAME_ALLOW[fx.level].includes(bt.preset)) return null;
+    return { preset: bt.preset, intensity: bt.intensity ?? 0.6, speed: bt.speed ?? 1,
+      capGlow: bt.capGlow !== false, bindToValue: !!bt.bindToValue };
+  }
+  function fxState() {
+    let ov = {};
+    try { ov = JSON.parse(localStorage.getItem("pulse_fx_overrides") || "{}"); } catch {}
+    return { level: fx.level, overrides: ov, barTexture: globalBt() || (flairSrc && flairSrc.barTexture) || null };
+  }
+
+  // N19（F.4）：fps 监控 —— <24fps 且布局 autoDegrade → 降级（粒子 120→40、背景 15fps、涟漪关）
+  const fxPerf = { fps: 60, degraded: false };
+  (function fpsLoop() {
+    let last = performance.now(), n = 0, acc = 0;
+    const loop = (t) => {
+      requestAnimationFrame(loop);
+      n++; acc += t - last; last = t;
+      if (acc >= 1000) {
+        fxPerf.fps = n * 1000 / acc; n = 0; acc = 0;
+        const auto = !(flairSrc && flairSrc.performance && flairSrc.performance.autoDegrade === false);
+        fxPerf.degraded = fx.level !== "off" && auto && fxPerf.fps < 24;
+        const ft = $("#fx-tier");
+        if (ft) ft.textContent = fx.level + (fxPerf.degraded ? " · 降级" : "");
+      }
+    };
+    requestAnimationFrame(loop);
+  })();
+
+  // N14：高对比模式（F.5）+ ARIA 可达名
+  function applyContrast(on) {
+    if (on) document.documentElement.dataset.contrast = "high";
+    else delete document.documentElement.dataset.contrast;
+    localStorage.setItem("pulse_contrast", on ? "1" : "0");
+    const b = $("#btn-contrast");
+    if (b) b.textContent = on ? "对比 ✓" : "对比";
+    renderAll(); drawStacked();
+  }
+  function ariaPass() {
+    for (const s of $$(".card")) {
+      const t = s.querySelector(".card-title");
+      if (t) s.setAttribute("aria-label", t.textContent.trim());
+    }
+    for (const cv of $$("canvas")) {
+      if (!cv.getAttribute("aria-label")) cv.setAttribute("aria-label", cv.dataset.key || cv.id || "chart");
+      if (!cv.getAttribute("role")) cv.setAttribute("role", "img");
+    }
+    const nav = $("#sidebar");
+    if (nav) nav.setAttribute("aria-label", "分区导航");
+  }
+
+  // N18：KPI Sparkline（90 点窗口迷你曲线 + 面积淡fill）
+  function lastVal(k) { const b = state.buffers[k]; return b && b.length ? b[b.length - 1].v : null; }
+  function sparkPts(key) {
+    if (key === "__cpu_temp__" || key === "__gpu_temp__") {
+      const list = key === "__cpu_temp__" ? state.cpuTempKeys : state.gpuTempKeys;
+      const keys = list.length ? list : [key === "__cpu_temp__" ? "cooling.cpu.temp_c" : "gpu.0.temp_c"];
+      const m = new Map();
+      for (const k of keys) for (const p of windowed(k)) m.set(p.ts, Math.max(m.get(p.ts) ?? -Infinity, p.v));
+      return Array.from(m, ([ts, v]) => ({ ts, v })).sort((a, b) => a.ts - b.ts).slice(-90);
+    }
+    return windowed(key).slice(-90);
+  }
+  function drawSparks() {
+    for (const cv of $$(".kpi-spark")) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const W = cv.clientWidth || 220, H = cv.clientHeight || 26;
+      if (!W || !H) continue;
+      cv.width = W * dpr; cv.height = H * dpr;
+      const ctx = cv.getContext("2d");
+      ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
+      const pts = sparkPts(cv.dataset.key);
+      if (pts.length < 2) continue;
+      const t0 = pts[0].ts, span = Math.max(pts[pts.length - 1].ts - t0, 1);
+      let lo = Math.min(...pts.map((p) => p.v)), hi = Math.max(...pts.map((p) => p.v));
+      if (hi - lo < 1e-6) hi = lo + 1;
+      const pad = (hi - lo) * 0.2; lo -= pad; hi += pad;
+      ctx.beginPath();
+      pts.forEach((p, i) => {
+        const x = (p.ts - t0) / span * (W - 2) + 1;
+        const y = H - 2 - (p.v - lo) / (hi - lo) * (H - 4);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      });
+      ctx.strokeStyle = cssv("--data-1", "#33BBEE"); ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.lineTo(W - 1, H); ctx.lineTo(1, H); ctx.closePath();
+      ctx.globalAlpha = 0.12; ctx.fillStyle = cssv("--data-1", "#33BBEE"); ctx.fill(); ctx.globalAlpha = 1;
+    }
+  }
+
+  // N18：顶栏全局搜索（KPI / 分区 / 指标键 / 进程 / 节点）
+  const SEC_LIST = [
+    ["总览", "sec-overview"], ["单机详情", "sec-detail"], ["进程下钻", "sec-drill"],
+    ["归因堆叠", "sec-attribution"], ["进程", "sec-processes"], ["能力清单", "sec-capabilities"],
+    ["Agent 快照", "sec-agent"], ["多机", "sec-nodes"], ["历史", "sec-history"],
+    ["会话", "sec-sessions"], ["面板编辑", "sec-editor"],
+  ];
+  function runSearch() {
+    const box = $("#global-search"), res = $("#search-results");
+    const qq = (box.value || "").trim().toLowerCase();
+    if (!qq) { res.hidden = true; return; }
+    const items = [];
+    const push = (label, sub, sec, key) => {
+      if ((label + " " + (sub || "")).toLowerCase().includes(qq)) items.push({ label, sub, sec, key });
+    };
+    for (const c of CARDS) push(c.el.slice(5), c.key, "sec-overview", c.key.startsWith("__") ? "" : c.key);
+    for (const [label, sec] of SEC_LIST) push(label, "分区", sec);
+    for (const e of state.caps.values()) if (e.support === "supported") push(e.metricKey, e.source, "sec-history", e.metricKey);
+    for (const p of (state.procList || []).slice(0, 30)) push(p.name, "pid " + p.pid, "sec-processes");
+    for (const n of (state.nodeList || [])) push(n.nodeId, n.origin, "sec-nodes");
+    const top = items.slice(0, 12);
+    res.innerHTML = top.length ? top.map((it, i) => `<div class="sr-item" data-i="${i}"><b>${it.label}</b><span>${it.sub || ""}</span></div>`).join("")
+      : `<div class="sr-item"><b>无匹配</b><span>指标 / 进程 / 节点 / 分区</span></div>`;
+    res.hidden = false;
+    res._items = top;
+  }
+  function wireSearch() {
+    const box = $("#global-search"), res = $("#search-results");
+    if (!box) return;
+    box.addEventListener("input", runSearch);
+    box.addEventListener("keydown", (e) => { if (e.key === "Escape") res.hidden = true; });
+    res.addEventListener("click", (e) => {
+      const d = e.target.closest(".sr-item");
+      if (!d || !res._items) return;
+      const it = res._items[+d.dataset.i];
+      if (!it) return;
+      res.hidden = true;
+      const sec = $("#" + it.sec);
+      if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (it.key) {
+        const hk = $("#hist-key");
+        if (hk && ![...hk.options].some((o) => o.value === it.key)) hk.add(new Option(it.key, it.key));
+        if (hk) { hk.value = it.key; loadHistory(); }
+      }
+    });
+    document.addEventListener("click", (e) => { if (!e.target.closest("#search-wrap")) res.hidden = true; });
+  }
+
+  // ── B.7 单机详情页（四分区；与总览同数据源，缺失如实标） ──
+  function detailKeySets() {
+    const caps = Array.from(state.caps.values()).filter((e) => e.support === "supported").map((e) => e.metricKey);
+    const gpus = [...new Set(caps.filter((k) => /^gpu\.\d+\./.test(k)).map((k) => +k.match(/^gpu\.(\d+)\./)[1]))].sort((a, b) => a - b);
+    return {
+      fan: caps.find((k) => /^cooling\.fan/.test(k)),
+      diskR: caps.find((k) => /^disk\..+\.read\.bps$/.test(k)),
+      diskW: caps.find((k) => /^disk\..+\.write\.bps$/.test(k)),
+      netR: caps.find((k) => /^net\..+\.rx\.bps$/.test(k)),
+      netT: caps.find((k) => /^net\..+\.tx\.bps$/.test(k)),
+      cores: caps.filter((k) => /^cpu\.core\d+\.util$/.test(k)).sort((a, b) => +a.match(/(\d+)/)[1] - +b.match(/(\d+)/)[1]),
+      gpus,
+      throttle: caps.filter((k) => /throttl/.test(k)),
+    };
+  }
+  function drawBars(cv, pairs, unit) {
+    if (!cv) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = cv.clientWidth || 600, H = cv.clientHeight || 180;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
+    if (!pairs.length) {
+      ctx.fillStyle = cssv("--text-disabled", "#525B6E");
+      ctx.fillText("无 supported 键（如实）", 8, H / 2); return;
+    }
+    const bw = Math.min(46, (W - 40) / pairs.length);
+    pairs.forEach((p, i) => {
+      const v = p.v == null ? 0 : p.v;
+      const h = Math.max(2, (H - 34) * Math.min(1, v / (p.max || 100)));
+      const x = 24 + i * bw;
+      ctx.fillStyle = v >= (p.danger || 95) ? cssv("--status-danger", "#F5222D")
+        : v >= (p.warn || 85) ? cssv("--status-warn", "#FAAD14") : cssv("--data-1", "#33BBEE");
+      ctx.fillRect(x, H - 22 - h, bw - 6, h);
+      ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+      ctx.font = "10px ui-monospace, monospace";
+      ctx.fillText(p.label, x, H - 10);
+      ctx.fillText(v.toFixed(0), x, H - 24 - h);
+    });
+    ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    ctx.fillText(unit || "", 8, 12);
+  }
+  function loadDetail() {
+    const dk = detailKeySets();
+    const fk = dk.fan;
+    drawChart($("#detail-power"), [
+      { key: "power.cpu.package", color: cssv("--data-1", "#33BBEE"), label: "CPU W" },
+      { key: "power.gpu.0.watts", color: cssv("--data-5", "#44AA99"), label: "GPU W" },
+      ...(fk ? [{ key: fk, color: cssv("--data-3", "#9944F9"), label: "Fan RPM", axis: "r", unit: "RPM" }] : []),
+    ], "W", 65, 90);
+    const cpuT = state.cpuTempKeys[0] || "cooling.cpu.temp_c";
+    const gpuT = state.gpuTempKeys[0] || "gpu.0.temp_c";
+    drawChart($("#detail-temp"), [
+      { key: cpuT, color: cssv("--data-2", "#0077BB"), label: "CPU °C" },
+      { key: gpuT, color: cssv("--data-error", "#EE6677"), label: "GPU °C" },
+    ], "C", 75, 90);
+    drawBars($("#detail-cores"), dk.cores.map((k, i) => ({ label: "c" + i, v: lastVal(k), max: 100 })), "core util %");
+    const mt = lastVal("memory.total.bytes"), mu = lastVal("memory.used.bytes");
+    drawBars($("#detail-memstack"), mu == null ? [] : [
+      { label: "used", v: mu / 2 ** 30, max: (mt || mu * 2) / 2 ** 30, warn: 1e9 },
+      { label: "free", v: Math.max(0, ((mt || 0) - (mu || 0)) / 2 ** 30), max: (mt || mu * 2) / 2 ** 30 },
+    ], "GB");
+    drawChart($("#detail-disk"), [
+      ...(dk.diskR ? [{ key: dk.diskR, color: cssv("--data-1", "#33BBEE"), label: "Read" }] : []),
+      ...(dk.diskW ? [{ key: dk.diskW, color: cssv("--data-4", "#AA4499"), label: "Write" }] : []),
+    ], "bps");
+    drawChart($("#detail-net"), [
+      ...(dk.netR ? [{ key: dk.netR, color: cssv("--data-2", "#0077BB"), label: "Rx" }] : []),
+      ...(dk.netT ? [{ key: dk.netT, color: cssv("--data-5", "#44AA99"), label: "Tx" }] : []),
+    ], "bps");
+    const gbox = $("#detail-gpu");
+    gbox.innerHTML = dk.gpus.length ? dk.gpus.map((g) => {
+      const u = lastVal(`gpu.${g}.util`), vt = lastVal(`gpu.${g}.vram.bytes`), tc = lastVal(`gpu.${g}.temp_c`), pw = lastVal(`power.gpu.${g}.watts`);
+      return `<div class="gpu-card"><b>GPU ${g}</b>
+        <span>util <i>${u == null ? "—" : u.toFixed(1) + "%"}</i></span>
+        <span>vram <i>${vt == null ? "—" : fmtBytes(vt)}</i></span>
+        <span>temp <i>${tc == null ? "—" : tc.toFixed(1) + "°C"}</i></span>
+        <span>power <i>${pw == null ? "—" : pw.toFixed(1) + "W"}</i></span></div>`;
+    }).join("") : `<span class="empty">无 GPU（如实）</span>`;
+    $("#detail-fan").textContent = fk ? (lastVal(fk) == null ? "—" : lastVal(fk).toFixed(0) + " RPM") + " · " + fk : "—（无风扇传感器）";
+    $("#detail-throttle").textContent = dk.throttle.length ? dk.throttle.map((k) => k + "=" + (lastVal(k) ?? "—")).join(" ") : "—（无节流事件源）";
+    const dtp = $("#detail-proc-table tbody");
+    if (dtp) {
+      const list = (state.procList || []).slice(0, 10);
+      dtp.innerHTML = list.length ? list.map((p) => `<tr><td class="num-col" style="text-align:left">${p.pid}</td><td>${p.name}</td><td class="num-col">${p.cpuPercent.toFixed(1)}%</td><td class="num-col">${fmtBytes(p.memRssBytes)}</td></tr>`).join("")
+        : `<tr><td colspan="4" class="empty">—</td></tr>`;
+    }
+    $("#detail-node").textContent = ($("#node-badge") || {}).textContent || "—";
+  }
+
+  // ── B.7 进程下钻（左进程树 | 右该进程指标 + 贡献占比 + 日志流） ──
+  let drillPid = null;
+  function loadDrillTree() {
+    const box = $("#drill-tree");
+    const list = state.procList || [];
+    if (!box) return;
+    if (!list.length) { box.innerHTML = `<span class="empty">加载中…</span>`; return; }
+    const pidSet = new Set(list.map((p) => p.pid));
+    const kids = new Map();
+    for (const p of list) {
+      if (p.ppid && pidSet.has(p.ppid)) { const a = kids.get(p.ppid) || []; a.push(p); kids.set(p.ppid, a); }
+    }
+    const roots = list.filter((p) => !p.ppid || !pidSet.has(p.ppid)).sort((a, b) => b.cpuPercent - a.cpuPercent);
+    let html = "";
+    const walk = (p, depth) => {
+      html += `<div class="drill-node${drillPid === p.pid ? " sel" : ""}" data-pid="${p.pid}" style="padding-left:${depth * 12}px">${p.name}<span class="num-col">${p.cpuPercent.toFixed(1)}%</span></div>`;
+      for (const k of (kids.get(p.pid) || []).sort((a, b) => b.cpuPercent - a.cpuPercent)) walk(k, depth + 1);
+    };
+    roots.slice(0, 40).forEach((p) => walk(p, 0));
+    box.innerHTML = html;
+  }
+  function drillSelect(pid) {
+    drillPid = pid;
+    const p = (state.procList || []).find((x) => x.pid === pid);
+    $("#drill-pick").textContent = p ? `${p.pid} ${p.name}` : String(pid);
+    $("#drill-metric-note").textContent = p ? `CPU ${p.cpuPercent.toFixed(1)}% · RSS ${fmtBytes(p.memRssBytes)} · 线程 ${p.threads || 0}` : "—";
+    loadDrillTree();
+    const now = Date.now();
+    api("/api/v1/process-history?key=process.cpu.util&from=" + (now - 300000) + "&to=" + now + "&step=2000&limit=20")
+      .then((res) => {
+        const series = res.series || [];
+        const mine = series.find((s) => s.pid === pid);
+        drawProcLine($("#drill-chart"), mine);
+        const total = series.reduce((s, x) => s + (x.latest || 0), 0) || 1;
+        $("#drill-contrib").textContent = mine
+          ? `贡献 ${(mine.latest / total * 100).toFixed(1)}% · 最新 ${mine.latest.toFixed(1)}%（Top ${series.length} 归因序列）`
+          : `不在 Top ${series.length} 归因序列（如实）`;
+        renderDrillLog(mine, p);
+      }).catch(() => {});
+  }
+  function drawProcLine(cv, s) {
+    if (!cv) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = cv.clientWidth || 600, H = cv.clientHeight || 200;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const ctx = cv.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
+    const pts = (s && s.points) || [];
+    if (pts.length < 2) {
+      ctx.fillStyle = cssv("--text-disabled", "#525B6E");
+      ctx.fillText("该进程无归因历史（等待采集）", 8, H / 2); return;
+    }
+    const padL = 40, padB = 18, padT = 16, padR = 8;
+    const t0 = pts[0].ts, span = Math.max(pts[pts.length - 1].ts - t0, 1);
+    let lo = 0, hi = Math.max(...pts.map((p) => p.avg)) * 1.2 || 1;
+    ctx.strokeStyle = cssv("--border-subtle", "#242C3D"); ctx.lineWidth = 1;
+    ctx.font = "11px ui-monospace, monospace"; ctx.fillStyle = cssv("--text-secondary", "#8A93A6");
+    for (let i = 0; i <= 3; i++) {
+      const y = padT + (H - padT - padB) * i / 3;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+      ctx.fillText((hi - (hi - lo) * i / 3).toFixed(1), 4, y + 4);
+    }
+    ctx.strokeStyle = cssv("--data-1", "#33BBEE"); ctx.lineWidth = 2; ctx.beginPath();
+    pts.forEach((p, i) => {
+      const x = padL + (W - padL - padR) * (p.ts - t0) / span;
+      const y = padT + (H - padT - padB) * (hi - p.avg) / (hi - lo);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.stroke();
+    ctx.fillText("process.cpu.util %", padL, H - 5);
+  }
+  function renderDrillLog(mine, p) {
+    const box = $("#drill-log");
+    if (!box) return;
+    const pts = (mine && mine.points) || [];
+    const lines = pts.slice(-24).map((q) => {
+      const t = new Date(q.ts).toLocaleTimeString("zh-CN", { hour12: false });
+      return `<span>${t} pid=${p ? p.pid : "?"} cpu=${q.avg.toFixed(1)}%${mine && mine.estimate ? "（估算）" : ""}</span>`;
+    });
+    box.innerHTML = (lines.length ? lines : [`<span>无日志流（合成自归因历史，如实）</span>`]).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  // ── B.7 多机卡片网格 + 侧滑面板（384px） ──
+  function renderNodeCards(nodes, self) {
+    const box = $("#node-cards");
+    if (!box) return;
+    box.innerHTML = nodes.length ? nodes.map((n) => `<div class="node-card" data-node="${n.nodeId}" tabindex="0">
+      <div class="nc-head"><b>${n.nodeId}${n.nodeId === self ? " ★" : ""}</b>
+        <span style="color:${ORIGIN_COL[n.origin] || "var(--text-secondary)"}">● ${n.origin}</span></div>
+      <div class="nc-grid"><span>CPU</span><b>${n.cpuUtil == null ? "—" : n.cpuUtil.toFixed(1) + "%"}</b>
+        <span>内存</span><b>${n.memUsedPercent == null ? "—" : n.memUsedPercent.toFixed(1) + "%"}</b>
+        <span>CPU温</span><b>${n.cpuTemp == null ? "—" : n.cpuTemp.toFixed(1) + "°C"}</b>
+        <span>告警</span><b>${n.alerts == null ? "?" : n.alerts}</b></div>
+      <div class="nc-top">Top: ${n.topProcess || "—"} · 进程 ${n.processCount}</div></div>`).join("")
+      : `<span class="empty">无节点（汇总未启用时用「添加」手动接一台）</span>`;
+  }
+  function openDrawer(n) {
+    const d = $("#node-drawer");
+    d.hidden = false;
+    d.innerHTML = `<div class="nd-head"><b>${n.nodeId}</b><button class="btn btn-xs" id="nd-close" aria-label="关闭">×</button></div>
+      <div class="nd-body">
+        <div class="nd-row"><span>来源</span><b>${n.origin}</b></div>
+        <div class="nd-row"><span>平台</span><b>${n.platform || "—"}</b></div>
+        <div class="nd-row"><span>CPU</span><b>${n.cpuUtil == null ? "—" : n.cpuUtil.toFixed(1) + "%"}</b></div>
+        <div class="nd-row"><span>内存</span><b>${n.memUsedPercent == null ? "—" : n.memUsedPercent.toFixed(1) + "%"}</b></div>
+        <div class="nd-row"><span>Top 进程</span><b>${n.topProcess || "—"}</b></div>
+        <div class="nd-row"><span>地址</span><b>${n.url || "—"}</b></div>
+        <canvas id="nd-chart" height="140"></canvas>
+        <div id="nd-note" class="nd-note">—</div>
+      </div>`;
+    $("#nd-close").addEventListener("click", () => { d.hidden = true; });
+    const now = Date.now();
+    api("/api/v1/history?node=" + encodeURIComponent(n.nodeId) + "&keys=cpu.total.util&from=" + (now - 300000) + "&to=" + now + "&step=5000")
+      .then((res) => {
+        const pts = (res.series || {})["cpu.total.util"] || [];
+        $("#nd-note").textContent = pts.length
+          ? `node=${n.nodeId} · ${pts.length} 点 · source=${Object.values(res.source || {}).join(",")}`
+          : "该节点无历史（仅汇总字段，如实）";
+        drawProcLine($("#nd-chart"), pts.length ? { points: pts.map((p) => ({ ts: p.ts, avg: p.avg })), estimate: false } : null);
+      }).catch(() => { $("#nd-note").textContent = "历史查询失败"; });
   }
   async function loadSessions() {
     try {
@@ -946,6 +1382,47 @@
   loadSessions();
   setInterval(loadSessions, 10000);
 
+  // ── M9 启动 wiring：N10 单位偏好 / N13 虚拟滚动 / N14 / N18 搜索 / B.7 页面 ──
+  const up = $("#units-pref");
+  if (up) {
+    up.value = unitsPref;
+    up.addEventListener("change", () => {
+      unitsPref = up.value; localStorage.setItem("pulse_units", unitsPref);
+      renderAll(); loadProcs();
+    });
+  }
+  const pw = $("#proc-wrap");
+  if (pw) pw.addEventListener("scroll", renderProcWindow);
+  const nb = $("#btn-contrast");
+  if (nb) nb.addEventListener("click", () => applyContrast(document.documentElement.dataset.contrast !== "high"));
+  applyContrast(localStorage.getItem("pulse_contrast") === "1");
+  wireSearch();
+  const nc = $("#node-cards");
+  if (nc) nc.addEventListener("click", (e) => {
+    const c = e.target.closest(".node-card");
+    if (c) openDrawer((state.nodeList || []).find((n) => n.nodeId === c.dataset.node) || { nodeId: c.dataset.node });
+  });
+  const dt = $("#drill-tree");
+  if (dt) dt.addEventListener("click", (e) => {
+    const d = e.target.closest(".drill-node");
+    if (d) drillSelect(+d.dataset.pid);
+  });
+  setInterval(loadDetail, 2000); loadDetail();
+  setInterval(loadDrillTree, 3000); loadDrillTree();
+  ariaPass();
+  // 截图/演示 URL 参数：bartexture（J.7 全局纹理）/ contrast（N14）/ drill（下钻选中）/ drawer（侧滑）
+  const btq = params.get("bartexture");
+  if (btq) localStorage.setItem("pulse_bartexture", JSON.stringify({ preset: btq, intensity: 0.8, speed: 1 }));
+  if (params.get("contrast")) { localStorage.setItem("pulse_contrast", "1"); applyContrast(true); }
+  const dq = params.get("drill");
+  if (dq) setTimeout(() => drillSelect(+dq), 1600);
+  const sc = params.get("scroll");
+  if (sc) setTimeout(() => { const el = $("#" + sc); if (el) el.scrollIntoView(); }, 900);
+  if (params.get("top")) document.body.style.marginTop = (-Number(params.get("top"))) + "px";
+  const drw = params.get("drawer");
+  if (drw) setTimeout(() => openDrawer((state.nodeList || []).find((n) => n.nodeId === drw) || { nodeId: drw }), 1600);
+
   // editor.js（M4）共享：缓冲区 / Token 取色 / REST / 字节格式化
-  window.PP = { state, cssv, api, fmtBytes, getToken: () => token, fxOn, fxSpring, fxToast };
+  window.PP = { state, cssv, api, fmtBytes, getToken: () => token, fxOn, fxSpring, fxToast,
+    fxState, barCfg, layoutFlair, setLayoutFlair: (f) => { flairSrc = f || null; } };
 })();

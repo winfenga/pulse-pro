@@ -30,6 +30,17 @@
     <button id="btn-bigscreen" class="btn" title="大屏模式（4.7）">大屏</button>
     <button id="btn-share" class="btn" title="签发只读分享链接（2.4 / G.1 /api/v1/auth）">分享</button>
     <button id="btn-fx" class="btn" title="F 附录特效层（F.4）：off / subtle / cinematic 循环">FX off</button>
+    <button id="btn-contrast" class="btn" title="高对比模式（F.5 / N14）">对比</button>
+    <select id="units-pref" class="ed-select" title="字节单位偏好（N10 / 2.5）" aria-label="字节单位偏好">
+      <option value="auto">单位 auto</option>
+      <option value="GB">GB</option>
+      <option value="MB">MB</option>
+      <option value="KB">KB</option>
+    </select>
+    <span class="search-wrap" id="search-wrap">
+      <input id="global-search" class="ed-select" type="search" placeholder="搜索指标 / 进程 / 节点 / 分区…" aria-label="全局搜索（N18）" autocomplete="off">
+      <div id="search-results" class="search-results" hidden></div>
+    </span>
   </div>
   <div class="topbar-right">
     <span class="live"><span class="live-dot" id="live-dot"></span><span id="live-label">LIVE</span></span>
@@ -44,6 +55,8 @@
 <div class="shell">
   <nav class="sidebar" id="sidebar">
     <a href="#sec-overview" class="nav-item active"><span class="nav-ico">▦</span>总览</a>
+    <a href="#sec-detail" class="nav-item"><span class="nav-ico">🖥</span>单机详情</a>
+    <a href="#sec-drill" class="nav-item"><span class="nav-ico">🔍</span>进程下钻</a>
     <a href="#sec-attribution" class="nav-item"><span class="nav-ico">▤</span>归因堆叠</a>
     <a href="#sec-processes" class="nav-item"><span class="nav-ico">☰</span>进程</a>
     <a href="#sec-capabilities" class="nav-item"><span class="nav-ico">⚙</span>能力清单</a>
@@ -59,32 +72,38 @@
     <section id="sec-overview" class="kpi-row">
       <div class="kpi-card" id="kpi-cpu">
         <div class="kpi-name">CPU 占用 <span class="kpi-chip" id="kpi-cpu-delta"></span></div>
-        <div class="kpi-value"><span class="num" data-key="cpu.total.util">—</span><span class="unit">%</span></div>
+        <div class="kpi-value"><span class="num skeleton" data-key="cpu.total.util">—</span><span class="unit">%</span></div>
+        <canvas class="kpi-spark" data-key="cpu.total.util" aria-hidden="true"></canvas>
         <div class="kpi-note">全部核心平均利用率</div>
       </div>
       <div class="kpi-card" id="kpi-mem">
         <div class="kpi-name">内存已用</div>
-        <div class="kpi-value"><span class="num" data-key="memory.used.bytes">—</span><span class="unit">GB</span></div>
+        <div class="kpi-value"><span class="num skeleton" data-key="memory.used.bytes">—</span><span class="unit">GB</span></div>
+        <canvas class="kpi-spark" data-key="memory.used.bytes" aria-hidden="true"></canvas>
         <div class="kpi-note" id="kpi-mem-note">—</div>
       </div>
       <div class="kpi-card" id="kpi-power">
         <div class="kpi-name">CPU 功耗</div>
-        <div class="kpi-value"><span class="num" data-key="power.cpu.package">—</span><span class="unit">W</span></div>
+        <div class="kpi-value"><span class="num skeleton" data-key="power.cpu.package">—</span><span class="unit">W</span></div>
+        <canvas class="kpi-spark" data-key="power.cpu.package" aria-hidden="true"></canvas>
         <div class="kpi-note">RAPL / LHM / mock</div>
       </div>
       <div class="kpi-card" id="kpi-gpu">
         <div class="kpi-name">GPU 功耗</div>
-        <div class="kpi-value"><span class="num" data-key="power.gpu.0.watts">—</span><span class="unit">W</span></div>
+        <div class="kpi-value"><span class="num skeleton" data-key="power.gpu.0.watts">—</span><span class="unit">W</span></div>
+        <canvas class="kpi-spark" data-key="power.gpu.0.watts" aria-hidden="true"></canvas>
         <div class="kpi-note">NVML / LHM / mock</div>
       </div>
       <div class="kpi-card" id="kpi-ctemp">
         <div class="kpi-name">CPU 温度</div>
-        <div class="kpi-value"><span class="num" data-key="cooling.cpu.temp_c">—</span><span class="unit">°C</span></div>
+        <div class="kpi-value"><span class="num skeleton" data-key="cooling.cpu.temp_c">—</span><span class="unit">°C</span></div>
+        <canvas class="kpi-spark" data-key="__cpu_temp__" aria-hidden="true"></canvas>
         <div class="kpi-note">coretemp / hwmon / mock</div>
       </div>
       <div class="kpi-card" id="kpi-gtemp">
         <div class="kpi-name">GPU 温度</div>
-        <div class="kpi-value"><span class="num" data-key="gpu.0.temp_c">—</span><span class="unit">°C</span></div>
+        <div class="kpi-value"><span class="num skeleton" data-key="gpu.0.temp_c">—</span><span class="unit">°C</span></div>
+        <canvas class="kpi-spark" data-key="__gpu_temp__" aria-hidden="true"></canvas>
         <div class="kpi-note">NVML / hwmon / mock</div>
       </div>
     </section>
@@ -138,7 +157,7 @@
           <option value="threads">按线程数</option>
         </select>
         <span class="card-sub">2s 刷新 · PSS 需 smaps_rollup 权限</span></div>
-      <div class="proc-wrap">
+      <div class="proc-wrap" id="proc-wrap">
         <table class="proc-table" id="proc-table">
           <thead><tr><th>PID</th><th>名称</th><th class="num-col">CPU%</th><th class="num-col">RSS</th><th class="num-col">PSS</th><th class="num-col">线程</th><th class="num-col">IO 累计</th><th>命令行</th></tr></thead>
           <tbody><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
@@ -177,6 +196,7 @@
           <tbody><tr><td colspan="13" class="empty">加载中…</td></tr></tbody>
         </table>
       </div>
+      <div id="node-cards" class="node-cards"></div>
     </section>
 
     <!-- M5 历史回看（2.5 落盘时序库；环外自动回落，回报 source/warnings） -->
@@ -223,6 +243,46 @@
       </div>
     </section>
 
+    <!-- B.7 单机详情页（四分区：功耗散热 / 计算内存 / 存储网络 / GPU） -->
+    <section id="sec-detail" class="page">
+      <div class="card-head"><span class="card-title">单机详情</span><span class="card-sub">B.7 · 四分区 · 与总览同数据源</span>
+        <span class="card-sub" id="detail-node">—</span></div>
+      <div class="detail-grid">
+        <div class="card"><div class="card-head"><span class="card-title">分区一 · 功耗与散热</span></div>
+          <canvas id="detail-power" height="180"></canvas>
+          <canvas id="detail-temp" height="180"></canvas>
+          <div class="detail-row"><span>风扇 RPM</span><b id="detail-fan">—</b><span>节流事件</span><b id="detail-throttle">—</b></div></div>
+        <div class="card"><div class="card-head"><span class="card-title">分区二 · 计算与内存</span></div>
+          <canvas id="detail-cores" height="180"></canvas>
+          <canvas id="detail-memstack" height="150"></canvas></div>
+        <div class="card"><div class="card-head"><span class="card-title">分区三 · 存储与网络</span></div>
+          <canvas id="detail-disk" height="180"></canvas>
+          <canvas id="detail-net" height="180"></canvas></div>
+        <div class="card"><div class="card-head"><span class="card-title">分区四 · GPU（多卡）</span></div>
+          <div id="detail-gpu" class="gpu-cards"><span class="empty">—</span></div></div>
+      </div>
+      <div class="card"><div class="card-head"><span class="card-title">进程占用（同总览）</span></div>
+        <div class="proc-wrap"><table class="proc-table" id="detail-proc-table"><tbody><tr><td class="empty">—</td></tr></tbody></table></div></div>
+    </section>
+
+    <!-- B.7 进程下钻页（左进程树 | 右该进程指标 + 贡献占比 + 日志流） -->
+    <section id="sec-drill" class="page">
+      <div class="card-head"><span class="card-title">进程下钻</span><span class="card-sub">B.7 · 点左侧进程看右侧指标</span>
+        <span class="card-sub" id="drill-pick">未选择</span></div>
+      <div class="drill-grid">
+        <div class="card drill-tree"><div class="card-head"><span class="card-title">进程树</span></div>
+          <div id="drill-tree" class="drill-tree-body"><span class="empty">加载中…</span></div></div>
+        <div class="card"><div class="card-head"><span class="card-title">该进程指标</span><span class="card-sub" id="drill-metric-note">—</span></div>
+          <canvas id="drill-chart" height="200"></canvas>
+          <div id="drill-contrib" class="drill-contrib">—</div></div>
+        <div class="card"><div class="card-head"><span class="card-title">日志流</span></div>
+          <div id="drill-log" class="ed-log drill-log"></div></div>
+      </div>
+    </section>
+
+    <!-- B.7 多机总览页：节点卡片网格 + 侧滑面板（w=384px） -->
+    <div id="node-drawer" class="node-drawer" hidden aria-label="节点详情侧滑"></div>
+
     <!-- M4 面板编辑器（4.10 / 4.11 / B.5 / B.6 / G.4） -->
     <section id="sec-editor" hidden>
       <div class="ed-bar">
@@ -244,7 +304,7 @@
       </div>
     </section>
 
-    <footer class="foot">Pulse Pro SRS V1.0 · M1/M3/M4/M5 · 深色 Token 按附录 B.1</footer>
+    <footer class="foot">Pulse Pro SRS V1.0 · M1–M9 · 深色 Token 按附录 B.1 · F.4 档位 <span id="fx-tier">off</span></footer>
   </main>
 </div>
 <script src="app.js"></script>

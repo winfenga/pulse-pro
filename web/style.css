@@ -285,7 +285,8 @@ body.editing #sec-capabilities, body.editing #sec-agent { display: none; }
 .ed-vc.na .num { color: var(--text-disabled); }
 .ed-gauge { display: flex; flex-direction: column; gap: 4px; justify-content: center; height: 100%; }
 .ed-gauge .track { height: 10px; border-radius: var(--radius-tag); background: var(--bg-base); overflow: hidden; }
-.ed-gauge .fill { height: 100%; }
+.ed-gauge .fill { display: block; height: 100%; }
+.track .fill { display: block; } /* span 内联不生效 width/height —— 条式填充统一块级 */
 .ed-log { font-family: var(--font-mono); font-size: 11px; display: flex; flex-direction: column; gap: 2px; }
 .ed-log .ok { color: var(--status-ok); }
 .ed-log .warn { color: var(--status-warn); }
@@ -378,4 +379,107 @@ body.editing #sec-capabilities, body.editing #sec-agent { display: none; }
 @keyframes fx-flip-in {
   from { transform: perspective(600px) rotateX(60deg); opacity: .55; }
   to { transform: perspective(600px) rotateX(0); opacity: 1; }
+}
+
+/* ══ M9 前端：骨架屏/搜索/高对比/虚拟滚动/B.7 页面/附录 J Flame Bar ══ */
+/* N18 骨架屏（ shimmer 占位；首帧数据到由 setKpiNum 撤类） */
+.num.skeleton {
+  color: transparent; border-radius: 4px;
+  background: linear-gradient(90deg, var(--bg-base) 25%, var(--border-subtle) 37%, var(--bg-base) 63%);
+  background-size: 400% 100%; animation: skel 1.4s ease infinite;
+}
+@keyframes skel { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+.kpi-spark { display: block; width: 100%; height: 26px; margin-top: 4px; }
+
+/* N18 顶栏全局搜索 */
+.search-wrap { position: relative; }
+.search-results {
+  position: absolute; top: calc(100% + 4px); right: 0; width: 300px; max-height: 340px; overflow: auto;
+  background: var(--bg-base); border: 1px solid var(--border-subtle); border-radius: var(--radius-control);
+  z-index: 60; box-shadow: 0 8px 24px rgb(0 0 0 / .4);
+}
+.sr-item { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; cursor: pointer; font-size: 12px; }
+.sr-item:hover { background: var(--bg-base); outline: 1px solid var(--border-subtle); }
+.sr-item b { color: var(--text-primary); font-weight: 600; }
+.sr-item span { color: var(--text-secondary); font-family: var(--font-mono); }
+
+/* N14 高对比模式（F.5）：Token 覆盖，不动组件 */
+[data-contrast="high"] { --text-secondary: #C9D2E4; --text-disabled: #9AA5BC; --border-subtle: #3C4864; }
+[data-contrast="high"][data-theme="light"] { --text-secondary: #414B60; --text-disabled: #667089; --border-subtle: #AEB8CC; }
+
+/* N13 虚拟滚动：行高锁定 + 占位行无边框 */
+#proc-table tbody tr:not(.vt-spacer) { height: 28px; }
+.vt-spacer td { border: none; padding: 0; }
+
+/* B.7 单机详情页（四分区） */
+.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+.detail-grid .card { margin: 0; }
+.detail-grid canvas { width: 100%; display: block; }
+.detail-row { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--text-secondary); margin-top: 6px; flex-wrap: wrap; }
+.detail-row b { color: var(--text-primary); font-family: var(--font-mono); }
+.gpu-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.gpu-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-control); padding: 8px 10px; display: grid; gap: 3px; font-size: 12px; }
+.gpu-card b { color: var(--data-1); }
+.gpu-card span { display: flex; justify-content: space-between; color: var(--text-secondary); }
+.gpu-card i { font-style: normal; color: var(--text-primary); font-family: var(--font-mono); }
+
+/* B.7 进程下钻（左树 | 右指标 | 日志流） */
+.drill-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.drill-tree-body { max-height: 420px; overflow: auto; font-size: 12px; }
+.drill-node { padding: 3px 8px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; border-radius: 4px; color: var(--text-secondary); }
+.drill-node:hover { background: var(--bg-base); outline: 1px solid var(--border-subtle); }
+.drill-node.sel { background: var(--bg-base); outline: 1px solid var(--data-1); color: var(--text-primary); }
+.drill-contrib { font-size: 12px; color: var(--text-secondary); margin-top: 6px; font-family: var(--font-mono); }
+.drill-log { max-height: 420px; }
+
+/* B.7 多机卡片网格 + 侧滑面板（384px） */
+.node-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 12px; }
+.node-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-control); padding: 10px; cursor: pointer; }
+.node-card:hover { border-color: var(--data-1); }
+.nc-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-bottom: 6px; }
+.nc-grid { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 3px 8px; font-size: 11px; color: var(--text-secondary); }
+.nc-grid b { color: var(--text-primary); font-family: var(--font-mono); text-align: right; }
+.nc-top { margin-top: 6px; font-size: 11px; color: var(--text-disabled); }
+.node-drawer {
+  position: fixed; top: 0; right: 0; width: 384px; height: 100vh; z-index: 80;
+  background: var(--bg-base); border-left: 1px solid var(--border-subtle); padding: 14px; overflow: auto;
+  box-shadow: -12px 0 32px rgb(0 0 0 / .45);
+}
+.nd-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 14px; }
+.nd-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; padding: 4px 0; border-bottom: 1px dashed var(--border-subtle); }
+.nd-row span { color: var(--text-secondary); }
+.nd-row b { color: var(--text-primary); font-family: var(--font-mono); word-break: break-all; }
+.nd-body canvas { width: 100%; margin-top: 10px; }
+.nd-note { font-size: 11px; color: var(--text-secondary); margin-top: 6px; font-family: var(--font-mono); }
+
+/* 附录 J Flame Bar（FX-18~26）：条内纹理 = 渐变 + background-position 流动（CSS 档，无 WebGL） */
+.bt-fill {
+  position: relative; background-size: 200% 100% !important;
+  opacity: calc(.45 + .55 * var(--bt-i, .6));
+  animation: bt-flow calc(var(--bt-dur, 2s) / var(--bt-speed, 1)) linear infinite;
+}
+@keyframes bt-flow { 0% { background-position: 0% 0; } 100% { background-position: 200% 0; } }
+.bt-flame  { --bt-dur: 1.6s; background-image: linear-gradient(90deg, #7A1E00, #F5222D, #FAAD14, #F5222D, #7A1E00) !important; }
+.bt-magma  { --bt-dur: 2.6s; background-image: linear-gradient(90deg, #12081F, #7C28B8, #EE6677, #FAAD14, #12081F) !important; }
+.bt-energy { --bt-dur: 1.2s; background-image: linear-gradient(90deg, #062A3D, #33BBEE, #8BE4FF, #33BBEE, #062A3D) !important; }
+.bt-embers { --bt-dur: 2.2s; background-image: linear-gradient(90deg, #200A00, #AA4400, #FA8C16, #FFC069, #200A00) !important; }
+.bt-liquid { --bt-dur: 3s;   background-image: linear-gradient(90deg, #00253D, #0077BB, #33CBB7, #0077BB, #00253D) !important; }
+.bt-arc    { --bt-dur: 1.8s; background-image: linear-gradient(90deg, #10142C, #5B6BFF, #B3C0FF, #5B6BFF, #10142C) !important; }
+.bt-stripes{ --bt-dur: 1.4s; background-image: repeating-linear-gradient(45deg, #33BBEE 0 8px, #1E88B8 8px 16px) !important; }
+.bt-heat   { --bt-dur: 1.1s; background-image: linear-gradient(90deg, #3D0A00, #F5222D, #FAAD14, #FFF1B8, #FAAD14, #F5222D, #3D0A00) !important; }
+/* FX-26 端点燃烧帽 */
+.bt-cap {
+  position: absolute; right: -2px; top: 50%; translate: 0 -50%;
+  width: 6px; height: 140%; border-radius: 3px;
+  background: radial-gradient(closest-side, #FFF1B8, #FAAD14 55%, transparent 75%);
+  box-shadow: 0 0 8px 2px rgb(250 173 20 / calc(.5 * var(--bt-i, .6)));
+  animation: bt-cap 900ms ease-in-out infinite alternate;
+}
+@keyframes bt-cap { from { opacity: .75; scale: 1; } to { opacity: 1; scale: 1.25; } }
+.bt-note { display: block; font-size: 10px; color: var(--text-disabled); margin-top: 4px; font-family: var(--font-mono); }
+/* 进程表 CPU 迷你条（J.7 process_table） */
+.track.bt-mini { display: inline-block; vertical-align: middle; width: 46px; height: 6px; margin-left: 6px; border-radius: 3px; background: var(--bg-base); overflow: hidden; }
+.track.bt-mini .fill { height: 100%; }
+@media (prefers-reduced-motion: reduce) {
+  .bt-fill, .bt-cap, .num.skeleton { animation: none; }
 }
