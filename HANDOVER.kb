@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-24 23:30 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-25 11:40 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -40,6 +40,7 @@
 | **M7 Windows provider** | ✅（2026-12-24）WindowsProvider 全量：PDH 标量 / WMI 性能计数器流（每核/每进程/GPU 引擎/磁盘/网卡）/ D3DKMT 探针 / LHM Remote Web（CPU 封装功耗·温度·时钟、GPU util）/ NVML 兜底 / 电池 + powercfg 健康度；Windows 原生实例 :8450 验证；存证 `docs/shot-verify-m7-windows-{light,dark,editor-game}.png`；细节 §5-M7、坑 21–27 |
 | **§6 遗留清理** | ✅（2026-12-24 22:4x–23:05）pull per-node token + Ingest 同 nodeId 复用；TDB node 维度（多机历史落盘 + Query node 过滤 + 前端 node 下拉）；replay Processes 逐拍语义写明；#16④ 防火墙 Allow 往返重拍 Windows 截图；余项证据性关闭（§5 清理轮） |
 | **SRS 逐条核对** | ✅（2026-12-24 23:3x–23:5x）SRS 1359 行 vs 实现 + 三实例全量核对：报告 `docs/SRS-CHECK.md`；新修 N1（linux caps `cpu.coreN` 键带 /proc/stat 余数，`tools/srs-check.sh` 验证）；新记 N2–N19（第 5 章开销超标 linux ~95%/win 9.5%、flair 回写、B.7 页面、ARIA、WS 帧、agent 信封等） |
+| **接手复验 6 + N20** | ✅（2026-12-25 11:2x–11:4x）reverify 全绿（gofmt/vet/build/test + REST 200×12 + 布局往返 + `WS_OK` 26 键）；**新发现 N20**：linux :8421 总 CPU 161%（tracefs 计数 goroutine 常驻扫描，N2 只量了 tick 口径）→ §6.18 |
 
 ---
 
@@ -299,6 +300,12 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
   - 能力清单实测：mock 32 键全 supported；linux 55 键（42/6/7）；windows 64 键（20/40/4）；G.4 默认布局与 SRS 样例逐字一致；B.1 Token 全命中
   - 新记 N2–N19（报告 §2）：flair 回写（N3）、B.2 5+3+4 vs 8+4 + 侧栏折叠（N4）、LICENSE/卸载（N5）、WS capabilities/control_ack/error 帧（N7）、agent 信封 infos/nextCursor/seq + scope/fields/sinceSeq（N8）、B.7 单机详情/进程下钻/多机卡片侧滑（N9）、双轴/单位偏好/repeat（N10）、免打扰/通知/hook/Prometheus/PDF（N11）、拓扑悬停（N12）、虚拟滚动（N13）、ARIA/高对比（N14）、0.0.0.0 口径（N15）、mock platform=linux（N16）、2.1 长尾域（N17）、Sparkline/搜索/骨架屏（N18）、F.4 自动降级（N19）
   - README「SRS 对照」表旧文案（M7 前）→ 本轮已更新（N6）
+  - **接手复验 6（2026-12-25 11:2x–11:4x，lead）**：新一轮接手（工作树干净，HEAD=`dc6a414`，分支 main）
+    - 静态与单测：`gofmt -l` 无输出、`go vet ./...` 干净、`go build` 通过（`BUILD_OK`）、`go test ./...` ok（仅 `internal/model` 有测试）
+    - 端点：`reverify.sh` 全绿 —— REST 8 端点 200 + `process-history`/`history`/`nodes`/`auth`/`ingest POST` 200 + `sessions` GET/POST/replay/DEL 200（首轮 GET 偶发 `000`，复测 200，`retention={keepDays:7,maxKeep:0}`）+ 布局 POST→GET(502 B)→DELETE 往返 + linux :8421 caps 200（`source=proc`）+ `ebpf.*` 三键 supported
+    - WS：`ws_selftest.js` → `WS_OK`（单键过滤 3 帧 / unsubAck true / 全订阅 26 键）
+    - 运行态：WSL 三实例自 11:13 在跑（:8420 mock / :8421 linux / :8422 告警规则，`/tmp/pulsed` 构建于 11:13:33 = HEAD 代码）；Windows 侧双 pulsed —— `6552`（`-addr 0.0.0.0:8450 -provider windows -debug -tray`，M7/M8 验证实例仍在）+ `26516`（`C:\Program Files\PulsePro\pulsed.exe -service -addr 0.0.0.0:8420`，M8 服务实例）
+    - **新发现 N20（开销复测）**：linux :8421 总 CPU 实测 **161%**（单核，`stime:utime ≈ 9.5:1` 系统调用为主；5s 窗口 808 ticks）——线程归因 `tools/hb-threadcpu.py`：两条 ~50%「running」+ 一条 ~40%；主因 = M6 的 tracefs `sched_switch` 计数 goroutine 常驻扫 `trace_pipe`（当前 107k 上下文切换/s，随系统忙闲浮动，M6 记录 87k/s）+ 每拍 /proc 读；N2 终测口径只量 tick EMA（13–25ms = 1.3–2.5%）未含该常驻扫描 → SRS 5 章「默认采集 CPU < 2%」按总口径超标（~80×）；候选修法 `/proc/stat` ctxt 差分替代 trace_pipe 扫描；证据 `tools/hb-cpumeasure.sh` / `hb-wchan.sh` / `handover-check.sh`（§6.18）
 
 ---
 
@@ -321,6 +328,7 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 15. **M6 遗留**：① ~~FX 预留~~ ✅ 全做；② ~~Docker~~ ✅ 验过；③ ~~会话保留期~~ ✅；④ eBPF attach 类待原生 Linux/Windows（WSL2 CONFIG_BPF_LSM 限制，附录 D.3；M7 已有 `bpf_syscall_windows.go` 探针）——**记录保留**；⑤ ~~replay Processes 非逐拍对齐~~ ✅ 清理轮核对：原逻辑本就是「拍窗 (lastSim,now] 内最新 + ≤lastSim 回落」，逐拍语义已在 `replay.go` 注释写明（行为无变）
 16. **M7 遗留**：① ETW attach 类（kernel-session trace）未做（仅 logman 会话探测）——**保留，M8+ 评估**；② ~~D3DKMT perf 0xC0000017~~ ✅ 记录关闭（本机驱动无 ADAPTERPERFDATA，LHM 兜底如实 unsupported；M7 截图 GPU 功耗/温度=不可用态即此）；③ ~~LHM web server 启用靠菜单点击~~ ✅ 一键 `tools/lhm-web-enable.ps1` 实测 p1 200（或换 LHM ≥0.9.7）；④ ~~WSL→Windows :8450 不通~~ ✅ 清理轮修：禁 pulsed.exe Block×2 + 显式 Allow 8450（坑 30）→ `m7-shots.sh`（改网关 IP）重拍三张（22:56-58，LHM 12.1W/48.3℃ 实值）→ 防火墙还原（撤 Allow、Block 恢复）；⑤ M8（安装包/服务/托盘）未做
 17. **SRS 核对遗留（2026-12-24）**：见 `docs/SRS-CHECK.md` §2 N2–N19 + §3 归属 —— **M8**：开销专项（N2：linux ~95%/win 9.5% CPU、内存超标）/LICENSE+卸载（N5）/安装包·服务·托盘·分发（deb·rpm·AppImage·AUR、MSI·winget·Chocolatey·Scoop·便携 ZIP）；**M9**：embed 14 类 + B.7 页面（N9）+ repeat/双轴/单位偏好（N10）+ ARIA/高对比（N14）+ flair 回写（N3）+ WS 帧（N7）+ 拓扑悬停（N12）+ 虚拟滚动（N13）+ Sparkline/搜索（N18）+ F.4 降级（N19）+ Prometheus/PDF（N11）+ Flame Bar FX-18~26（附录 J）；**M11/M12**：cast + pulse top/why；**M13/M14**：agent 全套（N8、MCP、agent_token、审计、diagnostics）
+18. **开销复测遗留（2026-12-25，N20）**：linux :8421 总 CPU 161%（单核）——tracefs `sched_switch` 计数 goroutine 常驻扫 `trace_pipe`（107k/s，随系统忙闲浮动）为主因；N2 终测只量 tick EMA 未含该 goroutine → 总口径超 SRS 5 章 <2% 预算。候选修法：`/proc/stat` `ctxt` 差分替代 trace_pipe 扫描（零后台 goroutine，语义≈sched_switch 计数），或 trace_pipe 非阻塞降频读取。待 M8+ 开销专项定口径
 
 ---
 
