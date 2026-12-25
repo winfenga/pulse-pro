@@ -42,6 +42,7 @@
 | **SRS 逐条核对** | ✅（2026-12-24 23:3x–23:5x）SRS 1359 行 vs 实现 + 三实例全量核对：报告 `docs/SRS-CHECK.md`；新修 N1（linux caps `cpu.coreN` 键带 /proc/stat 余数，`tools/srs-check.sh` 验证）；新记 N2–N19（第 5 章开销超标 linux ~95%/win 9.5%、flair 回写、B.7 页面、ARIA、WS 帧、agent 信封等） |
 | **接手复验 6 + N20** | ✅（2026-12-25 11:2x–11:5x）reverify 全绿（gofmt/vet/build/test + REST 200×12 + 布局往返 + `WS_OK` 26 键）；**N20**：linux :8421 总 CPU 161%（tracefs 计数 goroutine 常驻扫描，N2 只量了 tick 口径）→ **已修**：`/proc/stat` ctxt 差分替代 trace_pipe 扫描（source=proc），总 CPU **161%→1%**，同刻值与 tracefs/vmstat 一致 → §6.18 |
 | **M9 embed + B.7 + Flame Bar** | ✅（2026-12-25）后端：embed 探测 H.6（allowlist/sandbox/降级链 webview→snapshot/official）+ snapshot/image + control（admin+confirm+audit+control_ack）+ set_interval 自适应基线 + export prometheus/pdf + WS capabilities/control_ack/error 帧 + layout v2 normalize；前端：组件库 14 类 + embed 五类渲染/探测按钮 + B.7 三页（单机四分区含 Fan RPM 右轴/进程下钻树+贡献+合成日志/多机卡片网格+侧滑 384px）+ N18 Sparkline·全局搜索·骨架屏 + N13 虚拟滚动 + N14 ARIA·高对比 + N10 双轴·单位偏好·repeat + N19 <24fps 降级 + Flame Bar FX-18~26（CSS 8 预设 + FX-26 燃烧帽 + J.5/J.7 三层解析）+ N3 flair 回写；存证 `docs/shot-m9-*.png` + `tools/m9-{verify,fe,shot2,zoom,probe,dom}.sh`；SRS-CHECK §1.4/1.8/2/3 同步 |
+| **M10 本地壳多视图** | ✅（2026-12-25）`pulsed -shell`：Windows WebView2 纯 syscall（embed loader + 手写 vtable + LockOSThread/STA/DPI v2）/ Linux WebKitGTK cgo（g_idle_add marshaling）/ 引擎缺失 H.6 降级；四工作区模板（监控墙/值班墙/家庭实验室/大屏 = layout+theme+fx+大屏深链）+ 菜单切换；postMessage 双向（shell.hello/status/ack/vis + fps 护栏 + 最小化护栏）；**Linux/WSLg 全绿**（hello/status/ack + 护栏标题存证）；Windows 原生窗口/菜单/env/ctl/core/Navigate/post→web 排队全通，webview 渲染本 VM 引擎级挂起如实记录（坑 34）；`docs/m10.md` + 坑 31–36 |
 
 ---
 
@@ -104,6 +105,12 @@
 - 坑 28：fg 被壳窗锁死链（M7 收尾实测）：`SearchHost` CoreWindow / `StartMenuExperienceHost` 开始菜单 / `PickerHost` 轮流 topmost 占 fg，min→restore 与 AttachThreadInput+SetForegroundWindow 都抢不动 → `ShowWindow(fg,0)` 直接隐藏壳窗再抢；**含中文注释的 ps1 必须存 UTF-8 BOM**——WinPS 5.1 无 BOM 按 GBK 读，中文尾字节会吞掉紧跟的 LF 使两行并成一行（C# here-string 编译错「return 无效」即此因）
 坑 29：WSL 的 `/tmp` 随 VM 闲置重启**被清空**（二进制/数据目录都不在）→ 跨 pwsh 调用复用的东西放 `/mnt/c/...`，或把 build+起+验写进**同一个**脚本一次跑完（`tools/s6-check.sh` 即为此）
 坑 30：Windows 防火墙 **Block 优先于 Allow** 且默认入站 Block → 放通 :8450 要「禁 pulsed.exe 的 Block×2 **加** 显式 Allow 端口规则」缺一不可（§6.16④ 实测：只加 Allow 仍 rc=28）；拍完照旧还原（撤 Allow、Block 恢复）
+坑 31：cgo preamble 里 `static` 指针变量 → Go 侧 .data undefined reference（preamble 进 `_cgo_.c` 与 `_cgo_export.c` 两 TU 各一份）→ **去 static + `__attribute__((weak))`**（`shell_linux.go` PULSE_CBWeak）
+坑 32：GTK/WebKit 调用必须在主线程 → demo goroutine 直接 load_uri/run_javascript 实测 SIGABRT → **g_idle_add marshaling**（linuxIdleOp 注册表 + **堆 int 索引**：cgo 指针检查禁含 Go 指针的结构体传 C）；WSLg 最小化作用于 RDP 宿主 → `window-state-event` 不触发（环境限制，非 bug）
+坑 33：Win32/WebView2 COM 组合坑集（M10 实测）：① `GetProcAddress` 恒 ANSI 版（UTF16 名截断成 "C"）；② vtable 槽调用走 `syscall.SyscallN`（asmstdcall RCX/RDX/R8/R9，RECT 按值 = 两个 64bit 寄存器）；③ **`runtime.LockOSThread` 必需**（goroutine 迁线程 → STA/COM 分裂 → 0x800401f0 / 卡死 / AV 非确定性）；④ 建窗前 `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)`（DPI-unaware 125% × per-monitor → 退化）；⑤ **ctl 对象首 8 字节回调后被覆写**（实测 0xffadeeffffffffff）→ put_Bounds/put_IsVisible 槽在回调内缓存；⑥ COM 回调内嵌套 cgocall 调 put_Bounds 实测 AV → `PostMessage WM_APP(0x8001)` 延迟到消息泵；⑦ **comVTable 槽数越界读堆垃圾 → 跳飞 PC**（4→12→24 槽实测；options 的 put[4]/get_TC[7] 都要在界内）；⑧ **BSTR 必须 CoTaskMemAlloc**——loader 用 CoTaskMemFree 回收，Go 堆指针静默死；⑨ options `get_TargetCompatibleBrowserVersion[7]` 回 NULL → loader 挂起不回调 env → 回已装 runtime 版本 BSTR
+坑 34：msedgewebview2 **browser 进程 spawn 延迟 15s–5min 不定**（VM）；ready 前 Navigate=0 排队、controller 调用回 `ERROR_INVALID_STATE 0x8007139F`、webview 空白、web→shell=0；本 VM 进一步引擎级挂起：`OpenDevToolsWindow[51] hr=0` 不弹窗、NavigationCompleted/ProcessFailed/web→shell 全静默、browser CPU 静止。判别靠探针（`PULSE_WV2_PROBE=1`）+ 等 browser 进程，**别误判壳槽位 bug**（槽位以 `tools/webview2/WebView2.h` 核实，`tools/m10-vt3.py` 复抽）
+坑 35：`tools/m10-build.sh` 的 windows exe 输出在**仓库根** `pulsed-m10.exe`（`/tmp/pulsed-m10.exe` 是旧拷贝 → 三轮「修复无效」误判）；WSL `/tmp` tmpfs 3.4G 会被 `pulse-data2` 等旧数据打满 → link "no space left on device"，先清
+坑 36：PrintWindow(2) 对 WebView2 窗：**标题栏/菜单可拍、客户区空白**（composited 子窗）→ Windows 侧证据以日志 + 标题栏为准；WSLg 壳窗标题含 `(Ubuntu)`、原生窗不含，EnumWindows 以此区分
 
 ---
 
@@ -331,6 +338,7 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 16. **M7 遗留**：① ETW attach 类（kernel-session trace）未做（仅 logman 会话探测）——**保留，M8+ 评估**；② ~~D3DKMT perf 0xC0000017~~ ✅ 记录关闭（本机驱动无 ADAPTERPERFDATA，LHM 兜底如实 unsupported；M7 截图 GPU 功耗/温度=不可用态即此）；③ ~~LHM web server 启用靠菜单点击~~ ✅ 一键 `tools/lhm-web-enable.ps1` 实测 p1 200（或换 LHM ≥0.9.7）；④ ~~WSL→Windows :8450 不通~~ ✅ 清理轮修：禁 pulsed.exe Block×2 + 显式 Allow 8450（坑 30）→ `m7-shots.sh`（改网关 IP）重拍三张（22:56-58，LHM 12.1W/48.3℃ 实值）→ 防火墙还原（撤 Allow、Block 恢复）；⑤ M8（安装包/服务/托盘）未做
 17. **SRS 核对遗留（2026-12-24）**：见 `docs/SRS-CHECK.md` §2 N2–N19 + §3 归属 —— **M8**：开销专项（N2：linux ~95%/win 9.5% CPU、内存超标）/LICENSE+卸载（N5）/安装包·服务·托盘·分发（deb·rpm·AppImage·AUR、MSI·winget·Chocolatey·Scoop·便携 ZIP）；**M9**：embed 14 类 + B.7 页面（N9）+ repeat/双轴/单位偏好（N10）+ ARIA/高对比（N14）+ flair 回写（N3）+ WS 帧（N7）+ 拓扑悬停（N12）+ 虚拟滚动（N13）+ Sparkline/搜索（N18）+ F.4 降级（N19）+ Prometheus/PDF（N11）+ Flame Bar FX-18~26（附录 J）；**M11/M12**：cast + pulse top/why；**M13/M14**：agent 全套（N8、MCP、agent_token、审计、diagnostics）
 18. ~~开销复测遗留（2026-12-25，N20）~~ ✅ **已修**：`/proc/stat` `ctxt` 差分替代 trace_pipe 扫描（`cpuStat()` 顺带解析，Collect 差分，source=proc）；总 CPU 161%→1%，同刻值与 tracefs/vmstat 一致（128.7k/120.3k/118k）；`tools/n20-*.sh` 验证
+19. **M10 遗留**：① Windows webview **渲染本 VM 引擎级挂起**（DevTools 不弹/事件静默，坑 34）——壳链路与槽位已全核实，有 GPU/真机再验渲染；② Windows `WM_SYSCOMMAND`→`shell.vis` 日志未复现（`WM_SIZE` 路径实测触发）；③ Edge fallback 实例 ws 横幅「WebSocket 断连(64 次)」= web 侧 F.x 问题（非壳）；④ `--disable-gpu` options 分叉（`PULSE_WV2_GPU=on`）= Wails #5732 口径实验，非渲染修复
 
 ---
 
@@ -380,7 +388,7 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 | M6 | eBPF 下钻 + 会话录制回放 + 打包发布 | ✅（eBPF 探测 + tracefs 计数；attach 类待原生；Dockerfile/Makefile/install 就绪，镜像待有 docker 验） |
 | M7 | WindowsProvider（PDH/ETW/WMI/D3DKMT/LHM） | ✅（§5-M7；ETW attach 类与 D3DKMT perf 如实遗留 §6.16） |
 | M8 | 安装包/服务/托盘 | ✅（N4：deb/rpm/AppImage 往返 + AUR 草案；MSI/便携 ZIP 往返；winget/choco/scoop 清单草案；systemd + SCM 服务；-tray；GPLv3 LICENSE；uninstall.ps1；开销终测见 §10 与 docs/packaging.md） |
-| M9/M10 | 14 类组件 + embed 探测降级 + 本地壳多视图 | 🔶 M9 ✅（embed 14 类 + 探测降级 + B.7 三页 + N3/N7/N10/N12/N13/N14/N18/N19 + Flame Bar J + flair 回写）；M10 壳 ⬜ |
+| M9/M10 | 14 类组件 + embed 探测降级 + 本地壳多视图 | ✅ M9（embed 14 类 + 探测降级 + B.7 三页 + N3/N7/N10/N12/N13/N14/N18/N19 + Flame Bar J + flair 回写）；M10 ✅（`-shell` 双平台壳 + 四模板 + postMessage 双向 + 护栏；Linux 全绿、Windows 渲染引擎挂起如实，`docs/m10.md`） |
 | M11/M12 | pulse-run/pulse-tee + cast 协议与面板 | ⬜ |
 | M13/M14 | Agent 快照层 ✅ 骨架 + MCP 工具集 | 🔶 骨架 |
 
@@ -394,6 +402,7 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 - 2026-12-24：`.gitignore` `pulsed` → `/pulsed`——原模式连 `cmd/pulsed/` 目录一起吞，`main.go` 从未进过 git；已修复并随本轮提交入库
 - 2026-12-25：M8 N4 提交 `25b0b2f`（packaging/* + tools/pkb-* + pkgicon + uninstall.ps1 + docs/packaging.md + .gitignore 增补 + 本文件/SRS-CHECK 更新）
 - 2026-12-25：M9 后端 `d0fb7f2`/`395e803`（m9.go + server 路由/WS 帧 + model EmbedInfo + main interval 基线 + Sessions.List 字节扫）；M9 前端本轮提交（web/{index.html,app.js,editor.js,style.css} + docs/shot-m9-* + tools/m9-* + SRS-CHECK/HANDOVER）
+- 2026-12-25：M9 前端 `35cece8`；**M10** `a12029c`（后端壳 + embed loader + tools/m10-* + tools/webview2 SDK 头）/ `a7b9ecd`（前端 shellChannel + 模板布局）/ `71d51da`（验证+文档：docs/m10.md + 截图 + HANDOVER/SRS-CHECK/README）
 
 ---
 

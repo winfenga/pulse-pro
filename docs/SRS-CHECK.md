@@ -163,7 +163,7 @@
 | E 双平台 | ✅ M7 | E.2 映射实测（win 64 键）；E.7 验收 A ✅（同布局跨平台，win editor-game 截图）/ B 🔶（包功耗/风扇/温度/显存 Local 口径 ✅；每进程网络 ❌）/ C ✅（混合节点 + 平台徽章列）/ D ❌（control）/ E ✅（卸载：uninstall.ps1 + 各包脚本，M8） |
 | F 特效层 | ✅ | FX-01~17 全做（HANDOVER §0 + shot-verify-fx*）；档位 off/subtle/cinematic ✅（btn-fx）；**F.6 flair 回写布局 JSON ❌**（字段存在且保存往返，UI 改动不回写，N3）；F.4 自动降级 ❌；reduced-motion ✅ |
 | G 协议 | ✅ | **G.1 端点**：capabilities/metrics/history/processes/layouts(GET·POST·DELETE)/nodes(GET·POST·DELETE)/sessions(+replay·DELETE)/auth/agent-snapshot ✅；export ✅ csv+json+**prometheus+pdf（M9）**；**control ✅（M9 m9.go：admin+confirm+audit+control_ack）、agent/query ❌、agent/tools ❌（M13/14）**。**WS 帧**：hello/subscribed/unsubscribed/samples/alert/ping-pong ✅；**capabilities 帧/control_ack/error 帧 ✅（M9，N7）**。**G.2** Sample 11 字段/quality 6/support 4/source/estimate/attribution/seq ✅；metricKey 命名 ✅。**G.3** Provider：capabilities/start/stop/Collect(≈subscribe，注释注明)/Processes/ProcessSamples ✅；**read_sensor/control ✅（M9 control）、health ❌**。**G.4** ✅ 逐字 |
-| H/I 多网页工作区 | ✅ | **M9**：web_panel 等 5 类（14 类 TYPES）、embed 探测 H.6/allowlist/sandbox/降级链（webview→snapshot）/审计、security.embed 字段、probe/snapshot/image/official 端点 ✅；postMessage 联动 ❌（M10 壳） |
+| H/I 多网页工作区 | ✅ | **M9**：web_panel 等 5 类（14 类 TYPES）、embed 探测 H.6/allowlist/sandbox/降级链（webview→snapshot）/审计、security.embed 字段、probe/snapshot/image/official 端点 ✅；postMessage 联动 ✅（**M10**：`-shell` 原生壳壳↔web 双向 shell.hello/status/ack/vis + fps/最小化护栏；Linux 全绿，Windows 渲染引擎挂起如实，`docs/m10.md`） |
 | J Flame Bar | ✅ | **M9 FX-18~26**：CSS 档 8 预设（flame/magma/energy/embers/liquid/arc/stripes/heat 渐变 + bt-flow 流动）+ FX-26 端点燃烧帽 + J.5 intensity/speed/bindToValue + J.7 组件级 barTexture 三层解析（组件 > 全局 pulse_bartexture > 布局 flair）+ FX 档位门控（off→null / subtle→energy·stripes / cinematic→全）；进程表 CPU 迷你条挂纹理 ✅ |
 | K Pulse Cast | ❌ | M11/M12：pulse-run/tee/sink、cast 帧、casts REST、stream/progress 面板、tqdm 解析、stalled、脱敏、K.8 提示词模板 |
 | L Agent 数据面 | 🔶 骨架 | snapshot ✅（meta/capabilities/metrics/processes/alerts/casts 占位/history/layouts/links；compact/maxItems ✅）；**scope/fields/sinceSeq ❌、信封 infos/nextCursor/seq ❌、diagnostics/embed 层 ❌、agent_token ❌、审计 ❌、限速 ❌、MCP ❌、CLI ❌**（M14） |
@@ -199,7 +199,7 @@
 
 - **M8（✅ 2026-12-25 关闭）**：N2 开销专项、N5 LICENSE/卸载、安装包（deb/rpm/AppImage 往返 + AUR 草案、MSI/ZIP 往返 + winget/choco/scoop 草案）、Windows 服务/托盘、systemd、防火墙/自启（E.4）。证据 docs/packaging.md。
 - **M9（✅ 2026-12-25 关闭）**：embed 探测 + 组件库 14 类（I.3）、B.7 页面（单机详情/进程下钻/多机卡片侧滑）、N3/N7/N10/N12/N13/N14/N18/N19 顺手项、flair 回写、Flame Bar FX-18~26（附录 J）。N11（免打扰/通知/hook）与 N17 长尾域留 M11+。
-- **M10**：本地壳 WebView 多视图、工作区模板。
+- **M10（✅ 2026-12-25 关闭）**：本地壳 WebView 多视图、工作区模板（四模板 = layout+theme+fx+大屏深链；Windows WebView2 纯 syscall / Linux WebKitGTK cgo / H.6 降级；`docs/m10.md` + 坑 31–36）。
 - **M11/M12**：cast（K 全套）+ pulse top/why（2.8）。
 - **M13/M14**：agent 全套（N8、MCP、agent_token、审计、diagnostics 层）。
 - **附录 J**：✅ 并入 M9（CSS 档 8 预设 + FX-26 + J.5/J.7 全字段）。

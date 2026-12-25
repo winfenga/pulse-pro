@@ -34,6 +34,10 @@ go build -o pulsed ./cmd/pulsed
 # 会话录制回放（M6）：录一段 → 用 replay provider 回放
 ./pulsed -provider mock -token rec            # 录（默认 -record=true）
 ./pulsed -provider replay -token rp -session <sessions/xxx.ndjson>
+# 本地壳多视图（M10 / I.9）：原生窗口承载 embed Web UI（Windows WebView2 / Linux WebKitGTK；引擎缺失 H.6 降级）
+./pulsed -shell                                        # 默认监控墙模板
+./pulsed -shell -shell-template bigscreen -shell-demo  # 大屏深链 + 每 8s 切模板演示
+./pulsed -shell -shell-engine browser                  # 如实降级：默认浏览器（H.6）
 # 打包
 make check && VERSION=v0.1.0 make build       # 或 docker build -t pulsed:v0.1.0 .
 # 多机（2.6 / M5）：leaf 推送快照到 hub；hub 侧也可 mDNS 自动互见
@@ -82,4 +86,8 @@ WSL2 内运行时 Windows 浏览器可直接访问 localhost（localhostForwardi
 - **M2**：归因堆叠 + 落盘时序库 + 告警 + GPU/NVMe/电池 ✅
 - **M5**：多机汇集（push/pull/mDNS）+ 只读分享 + 历史回看 UI ✅
 - **M6**：会话录制回放 + eBPF 探测/tracefs 计数 + 打包 + FX 特效层 ✅
+- **M7**：Windows provider（PDH/WMI 计数器流/LHM/NVML/电池）✅
+- **M8**：安装包 / 服务 / 托盘 / 分发 / 开销专项 ✅
+- **M9**：embed 14 类 + B.7 三页 + Flame Bar J + N3/N7/N10/N12/N13/N14/N18/N19 ✅
+- **M10**：本地壳多视图（`-shell` 双平台壳 + 四工作区模板 + postMessage 双向 + 护栏）✅（`docs/m10.md`）
 - M7 ✅（2026-12-24）→ 下一步：M8（安装包 / 服务 / 托盘 / 分发 / 开销专项）
