@@ -2,7 +2,7 @@
 
 > 核对时间：2026-12-24 23:31–23:5x (+08:00) · 核对人：lead（DSH agent）
 > 基线：HEAD=`5a32d00`（核对轮新增 N1 修复，见 §2）
-> M8 复验：2026-12-25 09:3x–11:10 (+08:00) · 基线 HEAD=`cef4719` + N4 提交 · 证据 `docs/packaging.md` + HANDOVER §10
+> M8 复验：2026-12-25 09:3x–11:1x (+08:00) · 基线 HEAD=`25b0b2f`（N4）· 证据 `docs/packaging.md` + HANDOVER §10
 > SRS 源：`PulsePro_软件需求规格说明书.docx`（V1.0，sha256:2898f405…）→ UTF-8 提取 `../PulsePro_SRS_extract.md`（1359 行）
 > 方法：SRS 全文通读 → 逐条 vs 代码（grep/read 带行号）+ 三运行实例实测（mock :8420 / linux :8421 / windows :8450，capabilities 键清单、WS 自检、`tools/srs-check.sh` 开销测量）+ 既有截图存证（docs/shot-verify-*）
 > 约定：✅ 已实现（有证据）· 🔶 部分/骨架 · ❌ 未做 · ⚠ 偏差/超标 · 记录 = 如实登记不造假（口径同 HANDOVER §1）

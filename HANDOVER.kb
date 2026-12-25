@@ -382,7 +382,7 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 - 提交序列见 `git log --oneline`；约定：每个可运行状态提交一次，message 写 SRS 章节号
 - 未跟踪噪音：`/pulsed` 二进制、`data/`、`*.log`（.gitignore 已列）
 - 2026-12-24：`.gitignore` `pulsed` → `/pulsed`——原模式连 `cmd/pulsed/` 目录一起吞，`main.go` 从未进过 git；已修复并随本轮提交入库
-- 2026-12-25：M8 N4 提交（packaging/* + tools/pkb-* + pkgicon + uninstall.ps1 + docs/packaging.md + .gitignore 增补 + 本文件/SRS-CHECK 更新）
+- 2026-12-25：M8 N4 提交 `25b0b2f`（packaging/* + tools/pkb-* + pkgicon + uninstall.ps1 + docs/packaging.md + .gitignore 增补 + 本文件/SRS-CHECK 更新）
 
 ---
 
