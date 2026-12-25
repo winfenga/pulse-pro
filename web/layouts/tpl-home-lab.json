@@ -1,0 +1,58 @@
+{
+  "layoutId": "tpl-home-lab",
+  "name": "家庭实验室工作区（M10 模板 / H.2）",
+  "version": 1,
+  "grid": { "columns": 12, "gutter": 16, "spanAllowed": [3, 4, 6, 8, 12] },
+  "theme": "dark",
+  "units": { "temperature": "C", "rate": "binary", "power": "W" },
+  "security": {
+    "embed": {
+      "allowlist": [
+        "https://ha.internal:8123", "https://proxmox.internal:8006",
+        "http://192.168.1.1:80", "http://192.168.1.100:8080",
+        "https://example.com", "http://localhost:8420", "http://localhost:8460", "http://localhost:8461"
+      ],
+      "allowHttp": true,
+      "proxyMode": "off",
+      "defaultSandbox": ["allow-scripts", "allow-forms"],
+      "defaultAllow": "fullscreen",
+      "maxPanels": 8
+    }
+  },
+  "flair": { "level": "off", "overrides": {}, "performance": { "maxFps": 30, "maxParticles": 120, "dprCap": 2, "autoDegrade": true, "locked": false }, "accessibility": { "respectReducedMotion": true, "disableFlashing": false, "pauseOnAlert": true } },
+  "components": [
+    { "id": "hl-ha", "type": "web_panel", "title": "Home Assistant",
+      "position": { "colStart": 1, "row": 1, "colSpan": 6, "rowSpan": 2 },
+      "embed": { "mode": "iframe", "url": "https://ha.internal:8123",
+        "status": "needs_optin", "source": "iframe",
+        "sandbox": ["allow-scripts", "allow-forms"], "allow": "fullscreen",
+        "refreshMs": 0, "pauseWhenHidden": true },
+      "description": "H.2 家庭实验室场景；离线 → 探测超时 → unknown → 快照/链接（H.6）" },
+    { "id": "hl-pve", "type": "webview_panel", "title": "Proxmox 管理页",
+      "position": { "colStart": 7, "row": 1, "colSpan": 6, "rowSpan": 2 },
+      "embed": { "mode": "webview", "url": "https://proxmox.internal:8006",
+        "status": "blocked", "source": "webview", "profileMode": "inprivate",
+        "refreshMs": 0, "pauseWhenHidden": true },
+      "description": "拒绝 iframe 的管理页：本地壳 WebView（I.8）；壳单视图口径下降级快照（如实，见 docs/m10.md）" },
+    { "id": "hl-router", "type": "link_card", "title": "路由器管理页",
+      "position": { "colStart": 1, "row": 3, "colSpan": 3, "rowSpan": 1 },
+      "embed": { "mode": "link", "url": "http://192.168.1.1", "status": "unknown", "source": "link",
+        "openIn": "external_browser" },
+      "description": "最终降级：链接卡片（I.3）" },
+    { "id": "hl-cam", "type": "link_card", "title": "摄像头画面",
+      "position": { "colStart": 4, "row": 3, "colSpan": 3, "rowSpan": 1 },
+      "embed": { "mode": "link", "url": "http://192.168.1.100:8080", "status": "unknown", "source": "link",
+        "openIn": "new_tab" },
+      "description": "摄像头页（H.2）" },
+    { "id": "hl-cpu", "type": "value_card", "title": "实验室主机 CPU",
+      "metric": { "key": "cpu.total.util", "aggregate": "avg", "unit": "%", "processAttribution": false },
+      "position": { "colStart": 7, "row": 3, "colSpan": 3, "rowSpan": 1 },
+      "color": "--data-2", "timeRange": "5min", "threshold": { "warn": 75, "danger": 90, "line": true },
+      "refreshMs": 1000, "description": "Pulse 与嵌入页同屏共存（I.1）" },
+    { "id": "hl-net", "type": "line", "title": "实验室网络吞吐",
+      "metric": { "key": "net.eth0.rx.bps", "aggregate": "avg", "unit": "bytes/s", "processAttribution": false },
+      "position": { "colStart": 10, "row": 3, "colSpan": 3, "rowSpan": 1 },
+      "color": "--data-4", "timeRange": "1h", "threshold": { "warn": 0, "danger": 0, "line": false },
+      "refreshMs": 1000, "description": "网卡 rx/tx（2.1）" }
+  ]
+}

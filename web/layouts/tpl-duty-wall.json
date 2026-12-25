@@ -1,0 +1,59 @@
+{
+  "layoutId": "tpl-duty-wall",
+  "name": "值班墙工作区（M10 模板 / I.5 样例）",
+  "version": 1,
+  "grid": { "columns": 12, "gutter": 16, "spanAllowed": [3, 4, 6, 8, 12] },
+  "theme": "dark",
+  "units": { "temperature": "C", "rate": "binary", "power": "W" },
+  "security": {
+    "embed": {
+      "allowlist": [
+        "https://grafana.internal:3000", "https://ci.internal:8080",
+        "https://ha.internal:8123", "https://proxmox.internal:8006",
+        "https://example.com", "http://localhost:8420", "http://localhost:8460", "http://localhost:8461"
+      ],
+      "allowHttp": true,
+      "proxyMode": "own_origin_only",
+      "defaultSandbox": ["allow-scripts", "allow-forms"],
+      "defaultAllow": "fullscreen",
+      "maxPanels": 8
+    }
+  },
+  "flair": { "level": "subtle", "overrides": { "FX-09": false, "FX-14": true }, "performance": { "maxFps": 30, "maxParticles": 120, "dprCap": 2, "autoDegrade": true, "locked": false }, "accessibility": { "respectReducedMotion": true, "disableFlashing": true, "pauseOnAlert": true } },
+  "components": [
+    { "id": "dw-power", "type": "value_card", "title": "整机功耗",
+      "metric": { "key": "power.cpu.package", "aggregate": "last", "unit": "W", "processAttribution": false },
+      "position": { "colStart": 1, "row": 1, "colSpan": 3, "rowSpan": 1 },
+      "color": "--data-1", "timeRange": "5min", "threshold": { "warn": 65, "danger": 90, "line": true },
+      "refreshMs": 1000, "description": "监控组件，与嵌入组件共用同一画布（I.5）" },
+    { "id": "dw-main", "type": "line", "title": "功耗 / 温度 统一时间轴",
+      "metric": { "key": "power.cpu.package", "aggregate": "avg", "unit": "W", "processAttribution": false },
+      "position": { "colStart": 4, "row": 1, "colSpan": 6, "rowSpan": 1 },
+      "color": "--data-1", "timeRange": "1h", "threshold": { "warn": 65, "danger": 90, "line": true },
+      "refreshMs": 1000, "description": "不同单位系列使用左右双轴（N10）" },
+    { "id": "dw-alerts", "type": "log_stream", "title": "告警流",
+      "metric": { "key": "system.alert.count", "aggregate": "sum", "unit": "count", "processAttribution": false },
+      "position": { "colStart": 10, "row": 1, "colSpan": 3, "rowSpan": 1 },
+      "color": "--status-danger", "timeRange": "1h", "threshold": { "warn": 1, "danger": 5, "line": false },
+      "refreshMs": 1000, "description": "告警优先于背景特效" },
+    { "id": "dw-grafana", "type": "web_panel", "title": "Grafana 面板",
+      "position": { "colStart": 1, "row": 2, "colSpan": 6, "rowSpan": 2 },
+      "embed": { "mode": "iframe", "url": "https://grafana.internal:3000/d-solo/xxx?panelId=2&kiosk",
+        "status": "needs_optin", "source": "iframe",
+        "sandbox": ["allow-scripts", "allow-forms"], "allow": "fullscreen",
+        "refreshMs": 0, "pauseWhenHidden": true },
+      "description": "自托管 Grafana 需 allow_embedding=true；离线时探测超时 → unknown → 快照/链接降级（H.6）" },
+    { "id": "dw-ci", "type": "snapshot_card", "title": "CI 状态快照",
+      "position": { "colStart": 7, "row": 2, "colSpan": 3, "rowSpan": 1 },
+      "embed": { "mode": "snapshot", "url": "https://example.com",
+        "status": "embeddable", "source": "snapshot", "renderIntervalMs": 30000,
+        "openOriginal": true, "pauseWhenHidden": true },
+      "description": "只读降级样例：服务端快照 + 打开原页（方案 D）；example.com 离线可达" },
+    { "id": "dw-proc", "type": "process_table", "title": "进程占用",
+      "position": { "colStart": 10, "row": 2, "colSpan": 3, "rowSpan": 2 },
+      "embed": { "mode": "link", "url": "", "status": "embeddable", "source": "iframe" },
+      "metric": { "key": "process.all", "aggregate": "last", "unit": "mixed", "processAttribution": true },
+      "timeRange": "5min", "threshold": { "warn": 0, "danger": 0, "line": false },
+      "refreshMs": 1000, "description": "数值列等宽右对齐" }
+  ]
+}

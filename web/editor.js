@@ -828,4 +828,10 @@
     d.textContent = out.join(" | ");
     document.body.append(d);
   }
+  // M10 壳通道（H.6/I.6）：app.js shellChannel 经此切换编辑器/布局（模板 = 布局 JSON + 深链组合）
+  if (window.PP) PP.shellView = {
+    editing: setEditing, load: loadLayout,
+    layoutName: () => ed.activeName || "",
+    isEditing: () => document.body.classList.contains("editing"),
+  };
 })();

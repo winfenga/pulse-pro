@@ -10,6 +10,8 @@
 
   const params = new URLSearchParams(location.search);
   let token = params.get("token") || localStorage.getItem("pulse_token") || "";
+  // M10：壳内同源 iframe 自检（tpl-monitor-wall web-self）依赖 localStorage token——?token= 时持久化
+  if (params.get("token")) localStorage.setItem("pulse_token", params.get("token"));
   if (params.get("probe")) setTimeout(() => {
     const ids = ["sec-overview", "sec-attribution", "sec-processes", "sec-capabilities", "sec-agent",
       "sec-nodes", "sec-history", "sec-sessions", "sec-detail", "sec-drill", "sec-editor"];
@@ -1422,7 +1424,74 @@
   const drw = params.get("drawer");
   if (drw) setTimeout(() => openDrawer((state.nodeList || []).find((n) => n.nodeId === drw) || { nodeId: drw }), 1600);
 
-  // editor.js（M4）共享：缓冲区 / Token 取色 / REST / 字节格式化
+  // ── M10 本地壳通道（SRS H.6 / I.6 postMessage 联动；SRS-CHECK「postMessage ❌」→ M10） ──
+  // Windows WebView2：window.chrome.webview.postMessage + 'message' 事件（壳→web 走 PostWebMessageAsJson）。
+  // Linux WebKitGTK：window.webkit.messageHandlers.pulse.postMessage；壳→web 走 window.pulseShellCommand(obj)。
+  // 浏览器降级（H.6 同口径）：无通道 → shell-strip 显示「浏览器降级」，壳用默认浏览器 + 快照链。
+  // 通道定义（双向，docs/m10.md）：
+  //   壳→web：{cmd:"shell.view",template,layout,theme,fx,bigscreen} / {cmd:"shell.vis",visible} / {cmd:"shell.fx",level}
+  //   web→壳：{cmd:"shell.hello",view,ua} / {cmd:"shell.status",view,fps,degraded} / {cmd:"shell.ack",template,applied} / {cmd:"shell.vis.ack",visible}
+  (function shellChannel() {
+    const strip = $("#shell-strip");
+    const wv2 = window.chrome && window.chrome.webview;
+    const wk = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pulse;
+    let post = null;
+    function curView() {
+      return {
+        template: params.get("shell-template") || "-",
+        layout: window.PP && PP.shellView ? PP.shellView.layoutName() : "",
+        theme: document.documentElement.dataset.theme || "light",
+        fx: fx.level,
+        bigscreen: document.body.classList.contains("bigscreen"),
+      };
+    }
+    function send(o) { if (post) { try { post(o); } catch { } } }
+    function applyView(m) {
+      if (m.theme === "light" || m.theme === "dark") applyTheme(m.theme);
+      if (["off", "subtle", "cinematic"].includes(m.fx)) {
+        fx.level = m.fx; localStorage.setItem("pulse_fx", m.fx); fxApply();
+      }
+      if (m.bigscreen !== undefined) document.body.classList.toggle("bigscreen", !!m.bigscreen);
+      if (m.layout && window.PP && PP.shellView) {
+        if (!PP.shellView.isEditing()) PP.shellView.editing(true);
+        PP.shellView.load(m.layout);
+      }
+      if (m.template) params.set("shell-template", m.template);
+    }
+    function handle(m) {
+      if (!m || typeof m !== "object") return;
+      if (m.cmd === "shell.view") {
+        applyView(m);
+        send({ cmd: "shell.ack", template: m.template || "", applied: { theme: document.documentElement.dataset.theme, fx: fx.level, bigscreen: document.body.classList.contains("bigscreen"), layout: window.PP && PP.shellView ? PP.shellView.layoutName() : "" } });
+      } else if (m.cmd === "shell.vis") {
+        document.documentElement.classList.toggle("shell-hidden", !m.visible);
+        send({ cmd: "shell.vis.ack", visible: !!m.visible });
+      } else if (m.cmd === "shell.fx") {
+        fx.level = m.level; localStorage.setItem("pulse_fx", m.level); fxApply();
+      }
+      updateStrip();
+    }
+    function updateStrip() {
+      if (!strip) return;
+      strip.hidden = false;
+      const v = curView();
+      strip.textContent = post
+        ? "壳通道 ✓（" + (wv2 ? "WebView2" : "WebKitGTK") + "） · view=" + v.template + " · theme=" + v.theme + " · fx=" + fx.level + (fxPerf.degraded ? " · 降级" : "") + " · fps=" + Math.round(fxPerf.fps)
+        : "壳通道：浏览器降级（H.6 降级链：webview→snapshot→link）";
+    }
+    if (wv2) { post = (o) => wv2.postMessage(o); wv2.addEventListener("message", (e) => handle(e.data)); }
+    else if (wk) { post = (o) => wk.postMessage(JSON.stringify(o)); window.pulseShellCommand = (j) => handle(typeof j === "string" ? JSON.parse(j) : j); }
+    if (strip) {
+      updateStrip();
+      if (post) {
+        // web→壳：启动回报 hello；每 2s 回报 status（view/fps/降级态）——壳侧护栏与标题用（I.9 性能护栏）
+        send({ cmd: "shell.hello", view: curView(), ua: navigator.userAgent.slice(0, 48) });
+        setInterval(() => { send({ cmd: "shell.status", view: curView(), fps: Math.round(fxPerf.fps), degraded: fxPerf.degraded }); updateStrip(); }, 2000);
+      }
+    }
+  })();
+
+  // editor.js（M4）共享：缓冲区 / Token 取色 / REST / 字节格式化；M10：fxPerf（壳护栏）/ shellView（editor.js 注入）
   window.PP = { state, cssv, api, fmtBytes, getToken: () => token, fxOn, fxSpring, fxToast,
-    fxState, barCfg, layoutFlair, setLayoutFlair: (f) => { flairSrc = f || null; } };
+    fxState, barCfg, layoutFlair, setLayoutFlair: (f) => { flairSrc = f || null; }, fxPerf };
 })();
