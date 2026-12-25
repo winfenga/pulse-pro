@@ -298,6 +298,16 @@ func runMain(o *options, extStop <-chan struct{}) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
+				// M9 control set_interval（G.1）：设的是自适应「基线」（0=未设置 → 默认 -interval）。
+				// 基线变更即重置 eff，降级/恢复逻辑围绕新基线运行（否则 N2 自适应会把手动值拉回默认）。
+				if d := srv.DesiredIntervalMs(); d > 0 {
+					if wb := time.Duration(d) * time.Millisecond; wb != base {
+						base = wb
+						eff = wb
+						t.Reset(eff)
+						dbgMain("interval baseline -> %s (control)", eff)
+					}
+				}
 				t0 := time.Now()
 				tick()
 				emaMs = emaMs*0.7 + float64(time.Since(t0).Microseconds())/1000*0.3

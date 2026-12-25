@@ -66,14 +66,27 @@ func F(key string, v float64, unit, source string, ts int64, platform, nodeID st
 
 // CapabilityEntry 单个 metricKey 的能力登记（G.3）。
 type CapabilityEntry struct {
-	MetricKey           string `json:"metricKey"`
-	Support             string `json:"support"`
-	RequiredPrivilege   string `json:"requiredPrivilege,omitempty"`
-	DefaultIntervalMs   int    `json:"defaultIntervalMs"`
-	ProcessAttributable bool   `json:"processAttributable"`
-	Controllable        bool   `json:"controllable"`
-	Source              string `json:"source"`
-	Note                string `json:"note,omitempty"`
+	MetricKey           string     `json:"metricKey"`
+	Support             string     `json:"support"`
+	RequiredPrivilege   string     `json:"requiredPrivilege,omitempty"`
+	DefaultIntervalMs   int        `json:"defaultIntervalMs"`
+	ProcessAttributable bool       `json:"processAttributable"`
+	Controllable        bool       `json:"controllable"`
+	Source              string     `json:"source"`
+	Note                string     `json:"note,omitempty"`
+	Embed               *EmbedInfo `json:"embed,omitempty"` // I.6：嵌入探测结果（嵌入类组件用）
+}
+
+// EmbedInfo 嵌入探测结果（I.6 / H.6 状态机）。
+type EmbedInfo struct {
+	Status           string   `json:"status"` // embeddable / embeddable_sameorigin / needs_optin / blocked / official_embed / mixed_content / auth_required / unknown
+	DetectedHeaders  []string `json:"detectedHeaders,omitempty"`
+	SameSite         bool     `json:"sameSite"`
+	RequiresAuth     bool     `json:"requiresAuth"`
+	OfficialEmbedURL string   `json:"officialEmbedUrl,omitempty"`
+	SuggestedMode    string   `json:"suggestedMode"` // iframe / webview / snapshot / link / widget
+	ProbedAt         int64    `json:"probedAt,omitempty"`
+	Note             string   `json:"note,omitempty"`
 }
 
 // CapabilityReport 能力清单（G.3）。

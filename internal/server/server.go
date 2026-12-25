@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"pulsepro/internal/alerts"
@@ -42,12 +43,20 @@ type Server struct {
 	rec     *model.Sessions     // 会话录制（M6 / G.1 /api/v1/sessions）；nil = 未开
 	shareMu sync.RWMutex
 	share   map[string]int64 // 只读分享 token -> 过期 ms（G.1 /api/v1/auth）
+	// M9（附录 H/I/J + G.1 补全）
+	auditMu         sync.Mutex                  // audit.log 追加
+	embedMu         sync.Mutex                  // embed 探测缓存
+	embedCache      map[string]embedProbeCached // url -> 探测结果（60s）
+	ctrlMu          sync.Mutex                  // 二次确认 token
+	ctrlTokens      map[string]int64            // token -> 过期 ms
+	desiredInterval atomic.Int64                // control set_interval 目标（0=未设置）
 }
 
 func New(prov provider.Provider, store *model.Store, hub *Hub, token, nodeID, dataDir string,
 	tdb *model.TDB, engine *alerts.Engine, agg *cluster.Aggregator, rec *model.Sessions) *Server {
 	s := &Server{prov: prov, store: store, hub: hub, token: token, nodeID: nodeID, dataDir: dataDir,
-		tdb: tdb, engine: engine, agg: agg, rec: rec, share: map[string]int64{}}
+		tdb: tdb, engine: engine, agg: agg, rec: rec, share: map[string]int64{},
+		embedCache: map[string]embedProbeCached{}, ctrlTokens: map[string]int64{}}
 	s.caps = model.CapabilityReport{
 		Platform:      prov.Platform(),
 		NodeID:        nodeID,
@@ -119,6 +128,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/layouts", s.require(s.handleLayouts))
 	mux.HandleFunc("/api/v1/export", s.require(s.handleExport))
 	mux.HandleFunc("/api/v1/agent/snapshot", s.require(s.handleAgentSnapshot))
+	mux.HandleFunc("/api/v1/embed/probe", s.require(s.handleEmbedProbe))
+	mux.HandleFunc("/api/v1/embed/snapshot", s.require(s.handleEmbedSnapshot))
+	mux.HandleFunc("/api/v1/embed/image", s.require(s.handleEmbedImage))
+	mux.HandleFunc("/api/v1/embed/official", s.require(s.handleEmbedOfficial))
+	mux.HandleFunc("/api/v1/control", s.require(s.handleControl))
 	mux.HandleFunc("/ws/v1/stream", s.handleWS)
 	return mux
 }
@@ -346,14 +360,20 @@ func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
 // handleAuth：签发带过期时间的只读分享 token（2.4「只读分享链接带过期时间」）。
 func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 	ttl := 3600
+	purpose := "share"
 	if r.Method == http.MethodPost {
 		var body struct {
-			TTLs int `json:"ttlS"`
+			TTLs    int    `json:"ttlS"`
+			Purpose string `json:"purpose"`
 		}
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
 		json.Unmarshal(b, &body)
 		if body.TTLs > 0 {
 			ttl = body.TTLs
+		}
+		if body.Purpose == "control" {
+			purpose = "control"
+			ttl = 60 // 二次确认 token 短命（G.1）
 		}
 	}
 	b := make([]byte, 8)
@@ -363,7 +383,10 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 	s.shareMu.Lock()
 	s.share[tok] = exp
 	s.shareMu.Unlock()
-	writeJSON(w, 200, map[string]any{"status": "success", "token": tok, "role": "read",
+	if purpose == "control" {
+		s.IssueControlToken(tok, exp)
+	}
+	writeJSON(w, 200, map[string]any{"status": "success", "token": tok, "role": purpose,
 		"expiresAt": exp, "ttlS": ttl})
 }
 
@@ -455,7 +478,10 @@ func (s *Server) handleLayouts(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]any{"status": "error", "error": "invalid json"})
 			return
 		}
+		// I.4 / J.7：布局 v2 字段缺省补齐（security.embed / flair.barTexture / 嵌入组件 embed）
+		body = normalizeLayout(body)
 		os.WriteFile(filepath.Join(dir, name), body, 0o644)
+		s.audit("layout_save", map[string]any{"name": name, "bytes": len(body)})
 		writeJSON(w, 200, map[string]any{"status": "success", "saved": name})
 	case http.MethodDelete:
 		name := filepath.Base(r.URL.Query().Get("name"))
@@ -486,6 +512,14 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	format := q.Get("format")
 	if format == "" {
 		format = "csv"
+	}
+	if format == "prometheus" {
+		s.writePrometheus(w, keys, from, to, step)
+		return
+	}
+	if format == "pdf" {
+		s.writePDFReport(w, keys)
+		return
 	}
 	w.Header().Set("Content-Disposition", "attachment; filename=pulse-export."+format)
 	if format == "json" {
@@ -608,6 +642,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	case c.send <- hello:
 	default:
 	}
+	// capabilities 帧（G.1 / N7）：连接即推全量能力清单；变更时经 hub.Broadcast 推送
+	capsMsg, _ := json.Marshal(map[string]any{"type": "capabilities", "ts": time.Now().UnixMilli(), "caps": s.caps})
+	select {
+	case c.send <- capsMsg:
+	default:
+	}
 
 	// 发送循环
 	go func() {
@@ -661,6 +701,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 					IntervalMs int      `json:"intervalMs"`
 				}
 				if json.Unmarshal(payload, &msg) != nil {
+					em, _ := json.Marshal(map[string]any{"type": "error", "code": "bad_json",
+						"message": string(minB(payload, 200))})
+					select {
+					case c.send <- em:
+					default:
+					}
 					continue
 				}
 				switch msg.Type {
@@ -684,6 +730,13 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 					}
 				case "ping":
 					ws.writeText([]byte(`{"type":"pong"}`))
+				default:
+					em, _ := json.Marshal(map[string]any{"type": "error", "code": "unknown_type",
+						"message": msg.Type})
+					select {
+					case c.send <- em:
+					default:
+					}
 				}
 			}
 		}
