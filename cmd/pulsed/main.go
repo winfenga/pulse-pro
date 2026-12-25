@@ -60,6 +60,11 @@ type options struct {
 	noAdapt      bool
 	serviceMode  bool
 	trayMode     bool
+	shellMode    bool
+	shellURL     string
+	shellTmplID  string
+	shellEngine  string
+	shellDemo    bool
 }
 
 func parseOptions() *options {
@@ -84,6 +89,12 @@ func parseOptions() *options {
 	noAdapt := flag.Bool("no-adapt", false, "关闭自动降级（SRS 5 章：低资源时自动降级采集频率；默认开）")
 	serviceMode := flag.Bool("service", false, "Windows 服务形态（E.4：sc create PulsePro binPath=... -service）")
 	trayMode := flag.Bool("tray", false, "系统托盘 + 迷你曲线（SRS 2.8 / E.4；Windows）")
+	// M10 本地壳（SRS I.9 / H.6 / I.8）
+	shellMode := flag.Bool("shell", false, "本地壳多视图模式（M10 / I.9：原生窗口承载 embed Web UI；Windows WebView2 / Linux WebKitGTK；引擎缺失如实降级 H.6）")
+	shellURL := flag.String("shell-url", "", "壳目标地址（默认本实例 http://localhost:<port>/?token=…；探针可指已有实例，如 :846x）")
+	shellTmpl := flag.String("shell-template", "monitor-wall", "初始工作区模板（monitor-wall|duty-wall|home-lab|bigscreen；I.9 四模板）")
+	shellEngine := flag.String("shell-engine", "auto", "壳引擎：auto|webview|browser（browser = 如实降级默认浏览器，H.6 口径）")
+	shellDemo := flag.Bool("shell-demo", false, "每 8s 循环切换模板 + 双向 postMessage 证据日志（M10 验证）")
 	flag.Parse()
 	debugFlag = *debug // M8 N2 修：原在 Parse 前赋值，恒为默认 false（-debug 对 main 侧日志从未生效）
 
@@ -94,6 +105,8 @@ func parseOptions() *options {
 		mdnsEvery: *mdnsEvery, recordOn: *recordOn, sessionPath: *sessionPath,
 		sessKeepDays: *sessKeepDays, sessMaxKeep: *sessMaxKeep, noAdapt: *noAdapt,
 		serviceMode: *serviceMode, trayMode: *trayMode,
+		shellMode: *shellMode, shellURL: *shellURL, shellTmplID: *shellTmpl,
+		shellEngine: *shellEngine, shellDemo: *shellDemo,
 	}
 	if o.nodeID == "" {
 		hn, err := os.Hostname()
@@ -453,7 +466,26 @@ func runMain(o *options, extStop <-chan struct{}) {
 		fmt.Printf("  sessions   : %s（/api/v1/sessions；保留 %dd / 上限 %d）\n",
 			filepath.Join(o.dataDir, "sessions"), o.sessKeepDays, o.sessMaxKeep)
 	}
+	if o.shellMode {
+		fmt.Printf("  shell      : -shell 多视图（template=%s engine=%s demo=%v；I.9/H.6）\n",
+			o.shellTmplID, o.shellEngine, o.shellDemo)
+	}
 	fmt.Println("──────────────────────────────────────────────")
+
+	// M10 本地壳（SRS I.9 / H.6）：-shell —— 原生窗口承载 embed Web UI 多视图模式。
+	// 窗口关闭 → cancel → 采集/服务整体退出（与 -tray 同口径）。
+	if o.shellMode {
+		base := o.shellURL
+		if base == "" {
+			base = fmt.Sprintf("http://localhost:%s/?token=%s", portOf(o.addr), o.tok)
+		}
+		if shellSupported() {
+			go startShell(&shellConfig{base: base, tmplID: o.shellTmplID, engine: o.shellEngine,
+				demo: o.shellDemo, dataDir: o.dataDir, exit: cancel})
+		} else {
+			log.Printf("shell: %s 无原生引擎 → H.6 降级（web/快照链路照旧）", runtime.GOOS)
+		}
+	}
 
 	if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
