@@ -1,5 +1,6 @@
 // pulsed：Pulse Pro 守护进程（SRS 2.4 / 6 / E.4）。
 // 单二进制：采集循环 + 时序存储 + HTTP/WebSocket 服务 + 内嵌 Web 前端。
+// 三形态（E.4）：前台（默认）/ 托盘（-tray，SRS 2.8 常驻迷你曲线）/ Windows 服务（-service）。
 package main
 
 import (
@@ -36,7 +37,32 @@ var debugFlag bool
 // version 构建期注入：-ldflags "-X main.version=v1.0.0"（Makefile / Dockerfile 用）。
 var version = "dev"
 
-func main() {
+// options 全量命令行选项（main 解析；runMain 消费；service 形态复用同一套）。
+type options struct {
+	addr         string
+	provName     string
+	tok          string
+	interval     int
+	nodeID       string
+	dataDir      string
+	debug        bool
+	historyOn    bool
+	alertsFile   string
+	compactMin   int
+	peerURL      string
+	peerToken    string
+	mdnsOn       bool
+	mdnsEvery    int
+	recordOn     bool
+	sessionPath  string
+	sessKeepDays int
+	sessMaxKeep  int
+	noAdapt      bool
+	serviceMode  bool
+	trayMode     bool
+}
+
+func parseOptions() *options {
 	addr := flag.String("addr", "0.0.0.0:8420", "监听地址（2.4：默认 0.0.0.0:8420）")
 	provName := flag.String("provider", "auto", "auto | windows | linux | mock | replay")
 	tok := flag.String("token", "", "访问 Token（默认随机生成并打印）")
@@ -56,37 +82,99 @@ func main() {
 	sessKeepDays := flag.Int("session-keep-days", 7, "会话保留天数（§6.15③；≤0 = 不按天过期）")
 	sessMaxKeep := flag.Int("session-max", 0, "会话数上限：只保留最新 N 个归档（0 = 不限）")
 	noAdapt := flag.Bool("no-adapt", false, "关闭自动降级（SRS 5 章：低资源时自动降级采集频率；默认开）")
+	serviceMode := flag.Bool("service", false, "Windows 服务形态（E.4：sc create PulsePro binPath=... -service）")
+	trayMode := flag.Bool("tray", false, "系统托盘 + 迷你曲线（SRS 2.8 / E.4；Windows）")
 	flag.Parse()
 	debugFlag = *debug // M8 N2 修：原在 Parse 前赋值，恒为默认 false（-debug 对 main 侧日志从未生效）
 
-	if *nodeID == "" {
+	o := &options{
+		addr: *addr, provName: *provName, tok: *tok, interval: *interval, nodeID: *nodeID,
+		dataDir: *dataDir, debug: *debug, historyOn: *historyOn, alertsFile: *alertsFile,
+		compactMin: *compactMin, peerURL: *peerURL, peerToken: *peerToken, mdnsOn: *mdnsOn,
+		mdnsEvery: *mdnsEvery, recordOn: *recordOn, sessionPath: *sessionPath,
+		sessKeepDays: *sessKeepDays, sessMaxKeep: *sessMaxKeep, noAdapt: *noAdapt,
+		serviceMode: *serviceMode, trayMode: *trayMode,
+	}
+	if o.nodeID == "" {
 		hn, err := os.Hostname()
 		if err == nil {
-			*nodeID = hn
+			o.nodeID = hn
 		} else {
-			*nodeID = "pulse-node"
+			o.nodeID = "pulse-node"
 		}
 	}
-	if *dataDir == "" {
+	if o.dataDir == "" {
 		home, _ := os.UserHomeDir()
-		*dataDir = filepath.Join(home, ".local", "share", "pulse")
+		o.dataDir = filepath.Join(home, ".local", "share", "pulse")
 	}
-	os.MkdirAll(*dataDir, 0o755)
-
-	if *tok == "" {
+	os.MkdirAll(o.dataDir, 0o755)
+	if o.tok == "" {
 		b := make([]byte, 8)
 		rand.Read(b)
-		*tok = hex.EncodeToString(b)
+		o.tok = hex.EncodeToString(b)
 	}
+	return o
+}
 
+func main() {
+	o := parseOptions()
+	svcLogPath = filepath.Join(o.dataDir, "pulse-svc.log")
+	svcLog("main enter serviceMode=%v args=%v", o.serviceMode, os.Args)
+	if o.serviceMode {
+		isSvc, err := svcRun(o)
+		svcLog("svcRun isSvc=%v err=%v", isSvc, err)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if !isSvc {
+			log.Println("-service：未在 SCM 下 → 前台形态继续")
+			runMain(o, nil)
+			return
+		}
+		return
+	}
+	runMain(o, nil)
+}
+
+// svcLog 服务形态无控制台 → 文件日志（%TEMP%\pulse-svc.log，M8 服务调试证据面）。
+// 放 main.go：跨平台编译，非 Windows 形态也写（/tmp/pulse-svc.log），排障统一。
+// svcLogPath：main 设为 <dataDir>/pulse-svc.log（服务以 LocalSystem 跑，os.TempDir 不可靠，
+// 数据目录必然存在且可写；M8 实测 C:\Windows\Temp 写不进）。
+var svcLogPath string
+
+func svcLog(format string, v ...any) {
+	p := svcLogPath
+	if p == "" {
+		p = filepath.Join(os.TempDir(), "pulse-svc.log")
+	}
+	f, err := os.OpenFile(p,
+		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "[%s] "+format+"\n", append([]any{time.Now().Format("15:04:05")}, v...)...)
+}
+
+// runMain 采集循环 + 存储 + 服务 + 托盘（三形态共用；extStop 为服务停止信号）。
+func runMain(o *options, extStop <-chan struct{}) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-
-	if *provName == "replay" && *sessionPath == "" {
-		*sessionPath = provider.LatestSessionFile(filepath.Join(*dataDir, "sessions"))
+	if extStop != nil {
+		go func() {
+			select {
+			case <-extStop:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
 	}
-	prov, err := provider.New(*provName, provider.Config{NodeID: *nodeID, IntervalMs: *interval,
-		SessionPath: *sessionPath, Debug: *debug})
+
+	if o.provName == "replay" && o.sessionPath == "" {
+		o.sessionPath = provider.LatestSessionFile(filepath.Join(o.dataDir, "sessions"))
+	}
+	prov, err := provider.New(o.provName, provider.Config{NodeID: o.nodeID, IntervalMs: o.interval,
+		SessionPath: o.sessionPath, Debug: o.debug})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -99,41 +187,50 @@ func main() {
 	hub := server.NewHub()
 	// M2：落盘时序库（NDJSON 分片 + 自动降采样）与告警引擎
 	var tdb *model.TDB
-	if *historyOn {
-		t, err := model.NewTDB(*dataDir)
+	if o.historyOn {
+		t, err := model.NewTDB(o.dataDir)
 		if err != nil {
 			log.Printf("history db: %v（继续，仅用内存环）", err)
 		} else {
 			tdb = t
-			tdb.SetSelfNode(*nodeID) // §6.14④：node="" 过滤匹配本机
+			tdb.SetSelfNode(o.nodeID) // §6.14④：node="" 过滤匹配本机
 		}
 	}
 	rules := alerts.DefaultRules()
-	if *alertsFile != "" {
-		extra, err := alerts.ParseRules(*alertsFile)
+	if o.alertsFile != "" {
+		extra, err := alerts.ParseRules(o.alertsFile)
 		if err != nil {
 			log.Printf("alerts rules: %v", err)
 		} else {
 			rules = alerts.Merge(rules, extra)
 		}
 	}
-	engine := alerts.New(rules, *dataDir)
-	agg := cluster.NewAggregator(*nodeID, *tok, hub)
+	engine := alerts.New(rules, o.dataDir)
+	agg := cluster.NewAggregator(o.nodeID, o.tok, hub)
 	if tdb != nil {
 		agg.SetTDB(tdb) // §6.14④：多机汇集样本与落盘库打通
 	}
 	var rec *model.Sessions
-	if *recordOn {
-		r, err := model.NewSessions(filepath.Join(*dataDir, "sessions"), *nodeID, prov.Platform(), int64(*interval),
-			*sessKeepDays, *sessMaxKeep)
+	if o.recordOn {
+		r, err := model.NewSessions(filepath.Join(o.dataDir, "sessions"), o.nodeID, prov.Platform(), int64(o.interval),
+			o.sessKeepDays, o.sessMaxKeep)
 		if err != nil {
 			log.Printf("sessions: %v（继续，不录制）", err)
 		} else {
 			rec = r
 		}
 	}
-	srv := server.New(prov, store, hub, *tok, *nodeID, *dataDir, tdb, engine, agg, rec)
-	server.SetDebug(*debug)
+	srv := server.New(prov, store, hub, o.tok, o.nodeID, o.dataDir, tdb, engine, agg, rec)
+	server.SetDebug(o.debug)
+
+	// M8 托盘（SRS 2.8：托盘常驻迷你曲线）：Windows 实装，其余平台如实跳过
+	if o.trayMode {
+		if traySupported() {
+			go startTray(store, fmt.Sprintf("http://localhost:%s/?token=%s", portOf(o.addr), o.tok), cancel)
+		} else {
+			log.Printf("tray: %s 不支持托盘（跳过）", runtime.GOOS)
+		}
+	}
 
 	// 采集循环：Collect + Processes + ProcessSamples -> Store(发号) -> Hub 广播。
 	// 顺序固定：ProcessSamples（linux 侧）依赖 Processes 的最近一次结果。
@@ -177,7 +274,7 @@ func main() {
 			if evs := engine.Evaluate(store); len(evs) > 0 {
 				// G.1 alert 帧：{type:"alert", alerts:[...]}（active/cleared 都走这条）
 				hub.Broadcast(map[string]any{"type": "alert", "ts": time.Now().UnixMilli(), "alerts": evs})
-				engine.Flush(*dataDir)
+				engine.Flush(o.dataDir)
 			}
 		}
 		mark(7)
@@ -190,7 +287,7 @@ func main() {
 	go func() {
 		// M8 N2 / SRS 5 章：低资源自动降级采集频率（默认开，-no-adapt 关）：
 		// tick 耗时 EMA > 60% 间隔 → 间隔 ×2（上限 ×5）；< 20% → 逐级恢复。
-		base := time.Duration(*interval) * time.Millisecond
+		base := time.Duration(o.interval) * time.Millisecond
 		eff := base
 		var emaMs float64
 		t := time.NewTicker(eff)
@@ -212,7 +309,7 @@ func main() {
 					log.Printf("stats: rings=%d procRings=%d pts=%d/%d | tick ema=%.0fms eff=%s | heap=%dMB",
 						st.Rings, st.ProcRings, st.RingPoints, st.ProcPoints, emaMs, eff, ms.HeapAlloc>>20)
 				}
-				if *noAdapt {
+				if o.noAdapt {
 					continue
 				}
 				if emaMs > 0.6*float64(base.Milliseconds()) && eff*2 <= base*5 {
@@ -233,7 +330,7 @@ func main() {
 	// 落盘库压实（M2：原始小时片 -> 5 分钟聚合片，并按保留期清理）
 	if tdb != nil {
 		go func() {
-			t := time.NewTicker(time.Duration(*compactMin) * time.Minute)
+			t := time.NewTicker(time.Duration(o.compactMin) * time.Minute)
 			defer t.Stop()
 			for {
 				select {
@@ -269,12 +366,12 @@ func main() {
 	// M5：多机汇集——pull/mdns 节点轮询 + 本节点作为推送方
 	doneCh := make(chan struct{})
 	go agg.PollLoop(doneCh, 5*time.Second)
-	if *peerURL != "" {
-		pt := *peerToken
+	if o.peerURL != "" {
+		pt := o.peerToken
 		if pt == "" {
-			pt = *tok
+			pt = o.tok
 		}
-		go cluster.PushLoop(*peerURL, pt, *nodeID, time.Duration(*interval)*time.Millisecond,
+		go cluster.PushLoop(o.peerURL, pt, o.nodeID, time.Duration(o.interval)*time.Millisecond,
 			func() ([]model.Sample, []model.ProcessInfo, []model.Sample, *int) {
 				samples, _ := prov.Collect(ctx)
 				procs, _ := prov.Processes(ctx)
@@ -287,9 +384,9 @@ func main() {
 				return samples, procs, ps, al
 			})
 	}
-	if *mdnsOn {
-		browse := cluster.NewMDNSBrowse(*nodeID, prov.Platform(), portInt(*addr))
-		go browse.Run(doneCh, time.Duration(*mdnsEvery)*time.Second)
+	if o.mdnsOn {
+		browse := cluster.NewMDNSBrowse(o.nodeID, prov.Platform(), portInt(o.addr))
+		go browse.Run(doneCh, time.Duration(o.mdnsEvery)*time.Second)
 		go func() {
 			t := time.NewTicker(10 * time.Second)
 			defer t.Stop()
@@ -307,15 +404,18 @@ func main() {
 	}
 	defer close(doneCh)
 
-	httpSrv := &http.Server{Addr: *addr, Handler: srv.Handler(),
+	httpSrv := &http.Server{Addr: o.addr, Handler: srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
-		httpSrv.Shutdown(context.Background())
+		// 5s 上限：保活连接挂着时 Shutdown 不致拖住服务停止（M8 实测 stop 路径）。
+		shCtx, shCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shCancel()
+		httpSrv.Shutdown(shCtx)
 	}()
 
 	caps := srv.CapabilitiesSummary()
-	ln, err := net.Listen("tcp", *addr)
+	ln, err := net.Listen("tcp", o.addr)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -324,24 +424,24 @@ func main() {
 	fmt.Println(" Pulse Pro · pulsed")
 	fmt.Printf("  version    : %s\n", version)
 	fmt.Printf("  provider   : %s (%s)\n", prov.Name(), prov.Platform())
-	fmt.Printf("  node       : %s\n", *nodeID)
+	fmt.Printf("  node       : %s\n", o.nodeID)
 	fmt.Printf("  kernel     : %s\n", caps.Kernel)
 	fmt.Printf("  caps       : supported=%d partial=%d unsupported=%d\n", caps.Supported, caps.Partial, caps.Unsupported)
-	fmt.Printf("  data dir   : %s\n", *dataDir)
-	fmt.Printf("  local      : http://localhost:%s/?token=%s\n", portOf(*addr), *tok)
+	fmt.Printf("  data dir   : %s\n", o.dataDir)
+	fmt.Printf("  local      : http://localhost:%s/?token=%s\n", portOf(o.addr), o.tok)
 	if lanIP != "" {
-		fmt.Printf("  lan        : http://%s:%s/?token=%s\n", lanIP, portOf(*addr), *tok)
+		fmt.Printf("  lan        : http://%s:%s/?token=%s\n", lanIP, portOf(o.addr), o.tok)
 	}
-	fmt.Printf("  websocket  : ws://%s:%s/ws/v1/stream?token=%s\n", hostOf(*addr), portOf(*addr), *tok)
-	if *peerURL != "" {
-		fmt.Printf("  peer push  : %s\n", *peerURL)
+	fmt.Printf("  websocket  : ws://%s:%s/ws/v1/stream?token=%s\n", hostOf(o.addr), portOf(o.addr), o.tok)
+	if o.peerURL != "" {
+		fmt.Printf("  peer push  : %s\n", o.peerURL)
 	}
-	if *mdnsOn {
-		fmt.Printf("  mdns       : _pulse._tcp.local（每 %ds 重查询）\n", *mdnsEvery)
+	if o.mdnsOn {
+		fmt.Printf("  mdns       : _pulse._tcp.local（每 %ds 重查询）\n", o.mdnsEvery)
 	}
 	if rec != nil {
 		fmt.Printf("  sessions   : %s（/api/v1/sessions；保留 %dd / 上限 %d）\n",
-			filepath.Join(*dataDir, "sessions"), *sessKeepDays, *sessMaxKeep)
+			filepath.Join(o.dataDir, "sessions"), o.sessKeepDays, o.sessMaxKeep)
 	}
 	fmt.Println("──────────────────────────────────────────────")
 
@@ -359,15 +459,16 @@ func portOf(addr string) string {
 }
 
 func portInt(addr string) int {
-	v, err := strconv.Atoi(portOf(addr))
+	_, p, err := net.SplitHostPort(addr)
 	if err != nil {
 		return 8420
 	}
-	return v
+	n, _ := strconv.Atoi(p)
+	return n
 }
 
 func hostOf(addr string) string {
-	h, _, err := net.SplitHostPort(addr)
+	_, h, err := net.SplitHostPort(addr)
 	if err != nil || h == "" || h == "0.0.0.0" {
 		return "localhost"
 	}
@@ -376,12 +477,9 @@ func hostOf(addr string) string {
 
 // lanAddress 取第一个非回环 IPv4，便于打印局域网地址（2.4）。
 func lanAddress() string {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return ""
-	}
-	for _, a := range addrs {
-		if ipnet, ok := a.(*net.IPNet); ok && !ipnet.IP.IsLoopback() && ipnet.IP.To4() != nil {
+	addrs, _ := net.InterfaceAddrs()
+	for _, addr := range addrs {
+		if ipnet, ok := addr.(*net.IPNet); ok && !ipnet.IP.IsLoopback() && ipnet.IP.To4() != nil {
 			return ipnet.IP.String()
 		}
 	}
