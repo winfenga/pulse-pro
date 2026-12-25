@@ -193,7 +193,7 @@
 | N17 | 2.1 长尾域缺口：NUMA/内存带宽/Swap/USS/PSI(mem·io)/OOM/睿频/C-state/上下文切换/软硬中断/IO 等待/inode/水位/端口监听/TCP 重传/每进程网络/编解码(linux)/多卡/主板信息/journald/节流事件/风扇曲线/功耗上限 | 记录（win 侧 engine/etw 探测已如实） |
 | N18 | KPI 卡内 Sparkline ❌；顶栏全局搜索 ❌；骨架屏为文本占位 | 记录 → M9 |
 | N19 | F.4 特效性能自动降级（<24fps）❌ | 记录 → M9 |
-| N20 | 开销复测（2026-12-25 接手轮）：linux :8421 总 CPU **161%**（单核，stime≫utime ≈9.5:1）——tracefs `sched_switch` 计数 goroutine 持续扫 `trace_pipe`（实测 107k 上下文切换/s，随系统忙闲浮动，M6 时 87k/s）+ 每拍 /proc 读；N2 终测口径只量 tick EMA（13–25ms），未含常驻 tracefs 扫描；SRS 5 章「默认采集 CPU < 2%」按总口径超标（~80×） | 记录 → M8+ 开销专项；候选修法：`/proc/stat` ctxt 差分替代 trace_pipe 扫描（零后台 goroutine），或 trace_pipe 降频/非阻塞读取 |
+| N20 | 开销复测（2026-12-25 接手轮）：linux :8421 总 CPU **161%**（单核，stime≫utime ≈9.5:1）——tracefs `sched_switch` 计数 goroutine 持续扫 `trace_pipe`（实测 107k 上下文切换/s，随系统忙闲浮动，M6 时 87k/s）+ 每拍 /proc 读；N2 终测口径只量 tick EMA（13–25ms），未含常驻 tracefs 扫描；SRS 5 章「默认采集 CPU < 2%」按总口径超标（~80×） | ✅ **已修**（2026-12-25）：`cpuStat()` 顺带解析 `ctxt`，Collect 做差分（source=proc，零后台 goroutine）；总 CPU **161%→1%**；同刻对照 ctxt 128.7k vs tracefs 120.3k/s（vmstat cs 118k 一致）——值语义不变，仅省掉常驻扫描；`tools/n20-*.sh` 验证 |
 
 ## 3. 缺口 → 里程碑归属（建议）
 

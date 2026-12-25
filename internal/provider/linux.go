@@ -43,8 +43,10 @@ type LinuxProvider struct {
 	pssCache       map[int]procSlow // M8 N2：慢变进程信息缓存（smaps_rollup/cmdline，pssRefreshMs 刷新）
 	pkgW           float64          // 最近一次 RAPL 整机功耗（每进程能耗归因模型用，E.5）
 	pkgWAt         int64
-	traceDir       string  // tracefs 根（M6 eBPF 探测：/sys/kernel/tracing 或 debugfs）
-	traceRate      float64 // sched_switch 每秒次数（tracefs 计数采样）
+	traceDir       string    // tracefs 根（M6 eBPF 探测：/sys/kernel/tracing 或 debugfs）
+	ctxtLast       int64     // 上次 /proc/stat ctxt 值（N20：sched_switch 计数差分基线）
+	ctxtAt         time.Time // 上次 ctxt 采样时刻
+	schedRate      float64   // 最近一次 sched_switch 每秒率（eBpfRate 用）
 }
 
 // pssRefreshMs M8 N2：cmdline/smaps_rollup 是贵读且变化慢（PSS 分钟级漂移、cmdline 进程生命周期内静态），
@@ -177,8 +179,10 @@ func (p *LinuxProvider) Start(ctx context.Context) error {
 	return nil
 }
 
-// probeTracefs（M6 / 附录 D.3）：tracefs 可用性 + 后台计数 sched_switch。
-// attach 类 eBPF 在 WSL2 不可用（CONFIG_BPF_LSM 等限制），tracefs 计数是诚实的等价下钻。
+// probeTracefs（M6 / 附录 D.3）：tracefs 可用性探测（能力清单 ebpf.tracepoints 用）。
+// attach 类 eBPF 在 WSL2 不可用（CONFIG_BPF_LSM 等限制），tracefs 是诚实的等价下钻入口。
+// N20：sched_switch 计数改 /proc/stat ctxt 差分 —— 原 trace_pipe 扫描 goroutine 常驻烧 ~1 核
+// （107k 上下文切换/s 时实测 161%，5 章 <2% 口径超标），ctxt 差分为零后台成本。
 func (p *LinuxProvider) probeTracefs(ctx context.Context) {
 	for _, d := range []string{"/sys/kernel/tracing", "/sys/kernel/debug/tracing"} {
 		if _, err := os.Stat(filepath.Join(d, "events/sched/sched_switch/enable")); err == nil {
@@ -186,29 +190,6 @@ func (p *LinuxProvider) probeTracefs(ctx context.Context) {
 			break
 		}
 	}
-	if p.traceDir == "" {
-		return
-	}
-	_ = os.WriteFile(filepath.Join(p.traceDir, "events/sched/sched_switch/enable"), []byte("1\n"), 0o644)
-	go func() {
-		f, err := os.Open(filepath.Join(p.traceDir, "trace_pipe"))
-		if err != nil {
-			return
-		}
-		defer f.Close()
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 64<<10), 1<<20)
-		n, t0 := 0, time.Now()
-		for sc.Scan() {
-			n++
-			if el := time.Since(t0); el >= time.Second {
-				p.mu.Lock()
-				p.traceRate = float64(n) / el.Seconds()
-				p.mu.Unlock()
-				n, t0 = 0, time.Now()
-			}
-		}
-	}()
 }
 
 func mustGlob(pat string) []string {
@@ -355,24 +336,32 @@ func (p *LinuxProvider) buildCaps() []model.CapabilityEntry {
 	}
 	if p.traceDir != "" {
 		add("ebpf.tracepoints", model.Supported, 1000, false, false, "tracefs",
-			"tracefs sched_switch 计数采样（attach 类 eBPF 需自编译内核，附录 D.3）")
+			"tracefs 在位（sched_switch 计数已改 /proc/stat ctxt 差分，N20；attach 类 eBPF 需自编译内核，附录 D.3）")
 	} else {
 		add("ebpf.tracepoints", model.Unsupported, 1000, false, false, "tracefs", "无 tracefs")
 	}
 	return caps
 }
 
-// cpuStat 解析 /proc/stat 首行与每核行 -> key -> {busy,total}
-func cpuStat() map[string][2]uint64 {
+// cpuStat 解析 /proc/stat 首行与每核行 -> key -> {busy,total}；
+// 顺带解析末尾 ctxt 行（总上下文切换数，N20：sched_switch 计数源）。
+func cpuStat() (map[string][2]uint64, int64, bool) {
 	f, err := os.Open("/proc/stat")
 	if err != nil {
-		return nil
+		return nil, 0, false
 	}
 	defer f.Close()
 	out := map[string][2]uint64{}
+	ctxt := int64(-1)
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := sc.Text()
+		if strings.HasPrefix(line, "ctxt ") {
+			if v, err := strconv.ParseInt(strings.TrimSpace(line[5:]), 10, 64); err == nil {
+				ctxt = v
+			}
+			continue
+		}
 		if !strings.HasPrefix(line, "cpu") {
 			continue
 		}
@@ -405,7 +394,7 @@ func cpuStat() map[string][2]uint64 {
 		key := fld[0]
 		out[key] = [2]uint64{busy, total}
 	}
-	return out
+	return out, ctxt, ctxt >= 0
 }
 
 func (p *LinuxProvider) Collect(ctx context.Context) ([]model.Sample, error) {
@@ -417,7 +406,7 @@ func (p *LinuxProvider) Collect(ctx context.Context) ([]model.Sample, error) {
 	defer p.mu.Unlock()
 
 	// --- CPU ---
-	cur := cpuStat()
+	cur, ctxtV, ctxtOK := cpuStat()
 	for key, bt := range cur {
 		prev, has := p.prev["cpu:"+key]
 		p.prev["cpu:"+key] = bt
@@ -437,6 +426,16 @@ func (p *LinuxProvider) Collect(ctx context.Context) ([]model.Sample, error) {
 			mkey = "cpu.core" + key[3:] + ".util"
 		}
 		out = append(out, model.F(mkey, float64(dBusy)/float64(dTotal)*100, "%", "proc", ts, plat, node))
+	}
+	// N20：sched_switch 计数 = /proc/stat ctxt 差分（原 tracefs trace_pipe 常驻扫描已废，见 probeTracefs）
+	if ctxtOK {
+		if p.ctxtLast > 0 && now.After(p.ctxtAt) {
+			if rate := float64(ctxtV-p.ctxtLast) / now.Sub(p.ctxtAt).Seconds(); rate > 0 {
+				p.schedRate = rate
+				out = append(out, model.F("ebpf.sched_switch.per_s", rate, "count/s", "proc", ts, plat, node))
+			}
+		}
+		p.ctxtLast, p.ctxtAt = ctxtV, now
 	}
 
 	// --- 内存 ---
@@ -687,21 +686,15 @@ func (p *LinuxProvider) Collect(ctx context.Context) ([]model.Sample, error) {
 		}
 	}
 
-	// M6 eBPF/tracefs 下钻：sched_switch 每秒率（tracefs 计数采样，source=tracefs）。
-	// 此处已持 p.mu（Collect 开头），直读字段，别再锁（eBpfRate 会自死锁）。
-	if r := p.traceRate; r > 0 {
-		out = append(out, model.F("ebpf.sched_switch.per_s", r, "count/s", "tracefs", ts, plat, node))
-	}
-
 	p.lastCollect = now
 	return out, nil
 }
 
-// eBpfRate 返回 tracefs 的 sched_switch 每秒率（无 tracefs 时 0）。
+// eBpfRate 返回最近一次 sched_switch 每秒率（/proc/stat ctxt 差分，N20；未采过时 0）。
 func (p *LinuxProvider) eBpfRate() float64 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.traceRate
+	return p.schedRate
 }
 
 // batteryStatusCode 状态字符串 -> 稳定编码（0=未知 1=放电 2=充电 3=满）；未知不补 0。
