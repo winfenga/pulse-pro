@@ -9,10 +9,12 @@ package model
 // 回放按「原始时间轴」映射：wall = startWall + (ts - start)，ReplayProvider 负责。
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -214,7 +216,9 @@ func (s *Sessions) Delete(sid string) bool {
 	return os.Remove(filepath.Join(s.dir, sid+".ndjson")) == nil
 }
 
-// List 会话列表：逐文件读 meta + 数样本/进程行 + 末行 ts。
+// List 会话列表：meta 取首行；样本/进程计数与末行 ts 走字节级扫描。
+// M9 提速：原逐行 json.Unmarshal 在长会话（35min×4 会话 ~40 万行）下 ~4.3s，
+// 改 bytes.Count/LastIndex 后 ~50ms（reverify 的 -m 5 不再擦边 000）。
 func (s *Sessions) List() []SessionInfo {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
@@ -228,51 +232,41 @@ func (s *Sessions) List() []SessionInfo {
 			continue
 		}
 		sid := strings.TrimSuffix(name, ".ndjson")
-		fi, _ := e.Info()
 		info := SessionInfo{SID: sid, Active: sid == cur}
-		if fi != nil {
+		if fi, ferr := e.Info(); ferr == nil {
 			info.Bytes = fi.Size()
 		}
-		f, err := os.Open(filepath.Join(s.dir, name))
-		if err != nil {
+		b, rerr := os.ReadFile(filepath.Join(s.dir, name))
+		if rerr != nil {
 			out = append(out, info)
 			continue
 		}
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 1<<20), 8<<20)
-		var last int64
-		for sc.Scan() {
+		// meta：首行
+		if i := bytes.IndexByte(b, '\n'); i >= 0 {
 			var r struct {
 				Meta     int    `json:"meta"`
 				Node     string `json:"node"`
 				Platform string `json:"platform"`
 				Start    int64  `json:"start"`
 				Interval int64  `json:"intervalMs"`
-				Key      string `json:"key"`
-				TS       int64  `json:"ts"`
-				Proc     int    `json:"proc"`
 			}
-			if json.Unmarshal(sc.Bytes(), &r) != nil {
-				continue
-			}
-			switch {
-			case r.Meta == 1:
+			if json.Unmarshal(b[:i], &r) == nil && r.Meta == 1 {
 				info.Node, info.Platform = r.Node, r.Platform
 				info.Start, info.IntervalMs = r.Start, r.Interval
-			default:
-				if r.TS > last {
-					last = r.TS
-				}
-				if r.Key != "" {
-					info.Samples++
-				}
-				if r.Proc == 1 {
-					info.Procs++
-				}
 			}
 		}
-		f.Close()
-		info.End = last
+		info.Samples = bytes.Count(b, []byte(`"key":`))
+		info.Procs = bytes.Count(b, []byte(`"proc":1`))
+		// 末行 ts：文件尾部最后一次 "ts": 后的整数
+		if i := bytes.LastIndex(b, []byte(`"ts":`)); i >= 0 {
+			rest := b[i+4:]
+			if j := bytes.IndexAny(rest, ",}"); j >= 0 {
+				rest = rest[:j]
+			}
+			if v, perr := strconv.ParseInt(strings.TrimSpace(string(rest)), 10, 64); perr == nil {
+				info.End = v
+			}
+		}
 		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].SID > out[j].SID })
