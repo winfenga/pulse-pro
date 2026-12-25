@@ -402,7 +402,7 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 - 2026-12-24：`.gitignore` `pulsed` → `/pulsed`——原模式连 `cmd/pulsed/` 目录一起吞，`main.go` 从未进过 git；已修复并随本轮提交入库
 - 2026-12-25：M8 N4 提交 `25b0b2f`（packaging/* + tools/pkb-* + pkgicon + uninstall.ps1 + docs/packaging.md + .gitignore 增补 + 本文件/SRS-CHECK 更新）
 - 2026-12-25：M9 后端 `d0fb7f2`/`395e803`（m9.go + server 路由/WS 帧 + model EmbedInfo + main interval 基线 + Sessions.List 字节扫）；M9 前端本轮提交（web/{index.html,app.js,editor.js,style.css} + docs/shot-m9-* + tools/m9-* + SRS-CHECK/HANDOVER）
-- 2026-12-25：M9 前端 `35cece8`；**M10** `a12029c`（后端壳 + embed loader + tools/m10-* + tools/webview2 SDK 头）/ `a7b9ecd`（前端 shellChannel + 模板布局）/ `71d51da`（验证+文档：docs/m10.md + 截图 + HANDOVER/SRS-CHECK/README）
+- 2026-12-25：M9 前端 `35cece8`；**M10** `a12029c`（后端壳 + embed loader + tools/m10-* + tools/webview2 SDK 头）/ `a7b9ecd`（前端 shellChannel + 模板布局）/ `ba9ed05`（验证+文档：docs/m10.md + 截图 + HANDOVER/SRS-CHECK/README）
 
 ---
 
