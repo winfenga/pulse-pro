@@ -1,0 +1,28 @@
+{
+    "version": "0.8.0",
+    "description": "Hardware/system monitor with web UI, Windows service and tray mode.",
+    "homepage": "https://github.com/pulse-pro/pulse-pro",
+    "license": "GPL-3.0-only",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/pulse-pro/pulse-pro/releases/download/v0.8.0/pulse-pro-0.8.0-win-x64.zip",
+            "hash": "a159c1b190635a7341c1516eaa432235cfec0139ca3f14f48c42efe5d880d",
+            "bin": "pulsed.exe",
+            "shortcuts": [
+                [
+                    "pulsed.exe",
+                    "Pulse Pro (tray)",
+                    "-tray"
+                ]
+            ]
+        }
+    },
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/pulse-pro/pulse-pro/releases/download/v$version/pulse-pro-$version-win-x64.zip"
+            }
+        }
+    }
+}

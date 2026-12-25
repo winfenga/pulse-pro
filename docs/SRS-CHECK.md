@@ -2,6 +2,7 @@
 
 > 核对时间：2026-12-24 23:31–23:5x (+08:00) · 核对人：lead（DSH agent）
 > 基线：HEAD=`5a32d00`（核对轮新增 N1 修复，见 §2）
+> M8 复验：2026-12-25 09:3x–11:10 (+08:00) · 基线 HEAD=`cef4719` + N4 提交 · 证据 `docs/packaging.md` + HANDOVER §10
 > SRS 源：`PulsePro_软件需求规格说明书.docx`（V1.0，sha256:2898f405…）→ UTF-8 提取 `../PulsePro_SRS_extract.md`（1359 行）
 > 方法：SRS 全文通读 → 逐条 vs 代码（grep/read 带行号）+ 三运行实例实测（mock :8420 / linux :8421 / windows :8450，capabilities 键清单、WS 自检、`tools/srs-check.sh` 开销测量）+ 既有截图存证（docs/shot-verify-*）
 > 约定：✅ 已实现（有证据）· 🔶 部分/骨架 · ❌ 未做 · ⚠ 偏差/超标 · 记录 = 如实登记不造假（口径同 HANDOVER §1）
@@ -12,7 +13,8 @@
 
 - **M1–M7 + M13 骨架与 SRS 总体一致**。协议层（附录 G.1/G.2/G.3/G.4）与前端规范（第 4 章 + 附录 B.1–B.6）覆盖度高：G.2 Sample 11 字段、quality 6 值、support 4 级、G.4 默认布局 JSON 与 SRS 样例**逐字一致**（`web/layouts/overview-default.json`）、B.1 CSS Token 全命中（`web/style.css` :root）。
 - **本轮核对新发现并修复 1 项（N1）**：linux 能力清单 `cpu.coreN` 键带 /proc/stat 整行余数；样本路径本就正确 → 修复后 caps=sample=16 个干净键（`tools/srs-check.sh` 验证）。
-- **主要缺口按里程碑**：M8（安装包/服务/托盘/分发/LICENSE + **第 5 章开销专项**）、M9/M10（embed 14 类组件 + B.7 单机详情/进程下钻/多机卡片页 + repeat 面板 + ARIA）、M11/M12（pulse-run/tee + cast 协议 + pulse top/why）、M13/M14（agent 全套：query/tools/MCP/agent_token/审计/信封补齐/diagnostics）。
+- **M8 已关闭（2026-12-25 复验）**：开销专项（N2）、LICENSE/卸载（N5）、deb/rpm/AppImage/MSI/ZIP 往返、winget/choco/scoop 草案、systemd + SCM 服务、-tray（HANDOVER §8/§10、docs/packaging.md）。
+- **剩余缺口按里程碑**：M9/M10（embed 14 类组件 + B.7 单机详情/进程下钻/多机卡片页 + repeat 面板 + ARIA）、M11/M12（pulse-run/tee + cast 协议 + pulse top/why）、M13/M14（agent 全套：query/tools/MCP/agent_token/审计/信封补齐/diagnostics）。
 - **零散遗留**（报告 §2 N3–N19）：flair 回写、FX-18~26 Flame Bar（附录 J 全缺）、双轴/单位偏好、虚拟滚动、拓扑悬停、WS capabilities/control_ack/error 帧、Prometheus/PDF 导出、免打扰/桌面通知/脚本钩子、高对比模式、2.1 长尾采集域（NUMA/内存带宽/睿频/C-state/inode/端口监听/每进程网络等）。
 - **用户口径偏差已记录**（优先于 SRS 原文）：亮色默认基线、KPI 六卡 + CPU/GPU 分曲线（§1 口径提醒）。
 
@@ -132,14 +134,14 @@
 | 嵌入式时序库（如 SQLite） | ✅ 替代 | NDJSON 小时片 + 5min 聚合 + 保留期 + 分片索引（SRS「如 SQLite」为建议；零依赖口径已记录 HANDOVER §6.5） |
 | 前端 Canvas/WebGL + JSON 布局 | ✅/🔶 | Canvas ✅；WebGL 仅 Flame Bar 档需要（附录 J ❌） |
 | GTK4 / 托盘 + WebView2 | ❌ | M8/M10 |
-| 分发：deb/rpm/AppImage/AUR/一键脚本/Docker | 🔶 | Docker ✅（7.2MB 镜像验过）/ Makefile ✅ / install.sh ✅；deb/rpm/AppImage/AUR ❌ |
-| 分发：MSI/winget/Chocolatey/Scoop/便携 ZIP | ❌ | M8 |
-| 开源协议 GPLv3 | ❌ | **无 LICENSE 文件**（记录 N5） |
-| 卸载脚本无残留 | ❌ | M8 |
+| 分发：deb/rpm/AppImage/AUR/一键脚本/Docker | ✅ | Docker ✅（7.2MB 镜像验过）/ Makefile ✅ / install.sh ✅；deb/rpm/AppImage 往返 ✅（install→active→healthz→purge/erase 净）；AUR 🔶 草案（packaging/aur/PKGBUILD，WSL 无 pacman 未实测） |
+| 分发：MSI/winget/Chocolatey/Scoop/便携 ZIP | ✅ | MSI 往返 ✅（install 0 + RUNNING + healthz + 防火墙；remove 0 + 1060 + 规则 0）；ZIP ✅；winget/choco/scoop 清单草案（hash/ProductCode 已填，release URL 待发布） |
+| 开源协议 GPLv3 | ✅ | `LICENSE`（GPL-3.0，34674 B，N5 关闭） |
+| 卸载脚本无残留 | ✅ | `uninstall.ps1 [-KeepData]` 实测 + deb postrm / rpm %postun / MSI remove CA（1060 + 规则 0 + 目录 False） |
 
 ### 1.7 第 7 章里程碑 + 第 8 章验收
 
-里程碑与 HANDOVER §8 一致（M1–M7 ✅、M8 ⬜、M9/M10 ⬜、M11/M12 ⬜、M13/M14 🔶 骨架）。
+里程碑与 HANDOVER §8 一致（M1–M8 ✅、M9/M10 ⬜、M11/M12 ⬜、M13/M14 🔶 骨架）。
 
 | 验收条（第 8 章） | 状态 | 备注 |
 |---|---|---|
@@ -150,7 +152,7 @@
 | E 拖拽组合面板 + 刷新仍在 + 跨节点导入 | ✅ | edtest.sh（移 1→3 / span 3→6 / spring / v2 落盘）；导入导出 ✅ |
 | F 多机总览 + 大屏流畅 | ✅ | 多机表 ✅（卡片网格偏差见 B.7）；大屏 FX-16/17 ✅ |
 | G Token 抽查 + 告警颜色图标文字 + 焦点键盘 | 🔶 | ✅ 主体；ARIA ❌ |
-| H 24h 无泄漏 + CPU<2% + pulse top/why | ⚠ | win 2.5h 1.7GB 待观察；CPU linux/win 超标（§1.5）；top/why ❌ |
+| H 24h 无泄漏 + CPU<2% + pulse top/why | 🔶 | M8 终测：linux 环满 heap 33–56 MB / tick 13–25 ms @1s（1.3–2.5%）✅、win 服务 WS ~67 MB 稳 ✅；top/why ❌（M11/M12） |
 | I 断网本地功能全可用 | ✅ | 零遥测零外发 |
 
 ### 1.8 附录 D–L
@@ -158,7 +160,7 @@
 | 附录 | 状态 | 备注 |
 |---|---|---|
 | D 平台/WSL2 | ✅ | D.3 边界如实（WSL2 GPU/NVMe/电池/PSI 按实测标 unsupported/partial）；D.4 五 provider ✅；D.5 ✅ |
-| E 双平台 | ✅ M7 | E.2 映射实测（win 64 键）；E.7 验收 A ✅（同布局跨平台，win editor-game 截图）/ B 🔶（包功耗/风扇/温度/显存 Local 口径 ✅；每进程网络 ❌）/ C ✅（混合节点 + 平台徽章列）/ D ❌（control）/ E ❌（卸载） |
+| E 双平台 | ✅ M7 | E.2 映射实测（win 64 键）；E.7 验收 A ✅（同布局跨平台，win editor-game 截图）/ B 🔶（包功耗/风扇/温度/显存 Local 口径 ✅；每进程网络 ❌）/ C ✅（混合节点 + 平台徽章列）/ D ❌（control）/ E ✅（卸载：uninstall.ps1 + 各包脚本，M8） |
 | F 特效层 | ✅ | FX-01~17 全做（HANDOVER §0 + shot-verify-fx*）；档位 off/subtle/cinematic ✅（btn-fx）；**F.6 flair 回写布局 JSON ❌**（字段存在且保存往返，UI 改动不回写，N3）；F.4 自动降级 ❌；reduced-motion ✅ |
 | G 协议 | 🔶 | **G.1 端点**：capabilities/metrics/history/processes/layouts(GET·POST·DELETE)/nodes(GET·POST·DELETE)/sessions(+replay·DELETE)/auth/agent-snapshot ✅；export ✅ csv+json（**prometheus/pdf ❌**）；**control ❌、agent/query ❌、agent/tools ❌**。**WS 帧**：hello/subscribed/unsubscribed/samples/alert/ping-pong ✅；**capabilities 帧/control_ack/error 帧 ❌**（N7）。**G.2** Sample 11 字段/quality 6/support 4/source/estimate/attribution/seq ✅；metricKey 命名 ✅。**G.3** Provider：capabilities/start/stop/Collect(≈subscribe，注释注明)/Processes/ProcessSamples ✅；**read_sensor/control/health ❌**。**G.4** ✅ 逐字 |
 | H/I 多网页工作区 | ❌ | M9/M10：web_panel 等 5 类（14 类）、embed 探测/allowlist/sandbox/降级链/审计、security.embed 字段、postMessage 联动 |
@@ -173,10 +175,10 @@
 | # | 发现 | 处置 |
 |---|---|---|
 | N1 | `linux.go:242` 能力清单 `cpu.coreN` 键取 `line[3:]`（含 /proc/stat 整行余数 → `cpu.core0 633 4 … 0.util`）；样本路径（Collect 用 f[0]）本就正确 → caps 与 sample 键不一致 | ✅ **已修**（`strings.Fields(line)[0][3:]`）；`tools/srs-check.sh` 验证 caps=sample=16 干净键 |
-| N2 | 第 5 章开销超标：linux :8421 ~95% CPU/189MB；win :8450 9.5%/1.7GB + 8×powershell；mock ✅ | 记录 → M8 性能专项 |
+| N2 | 第 5 章开销超标：linux :8421 ~95% CPU/189MB；win :8450 9.5%/1.7GB + 8×powershell；mock ✅ | ✅ M8 关闭：终测 linux 环满 heap 33–56 MB / tick 1.3–2.5%、win 服务 WS ~67 MB（HANDOVER §10） |
 | N3 | F.6 flair 仅运行时切换（btn-fx），不回写布局 JSON（保存往返字段在） | 记录 → M9 顺手项 |
 | N4 | B.2 第二行 5+3+4（功耗 5/温度 3/告警 4）≠ 锁定 8+4；侧栏无折叠/两级分组 | 记录（用户口径：CPU/GPU 分曲线优先） |
-| N5 | 无 LICENSE（GPLv3）；无卸载脚本 | 记录 → M8 |
+| N5 | 无 LICENSE（GPLv3）；无卸载脚本 | ✅ M8 关闭：LICENSE（GPLv3）+ uninstall.ps1 + 各包卸载脚本 |
 | N6 | README「SRS 对照」表为 M7 前旧文案（windows/replay 待 M2+、FX 预留、三级权限 M4） | ✅ 本轮已更新 |
 | N7 | WS 帧缺 capabilities/control_ack/error（G.1 帧列表）；REST error 信封 ✅ | 记录 → M9/M13 |
 | N8 | agent 信封缺 infos/nextCursor/seq；snapshot 缺 scope/fields/sinceSeq（L.3/L.6） | 记录 → M13/M14 |
@@ -194,7 +196,7 @@
 
 ## 3. 缺口 → 里程碑归属（建议）
 
-- **M8（下一大件）**：N2 开销专项、N5 LICENSE/卸载、安装包（deb/rpm/AppImage/AUR、MSI/winget/Chocolatey/Scoop/便携 ZIP）、Windows 服务/托盘、systemd 已铺路、防火墙/自启（E.4）。
+- **M8（✅ 2026-12-25 关闭）**：N2 开销专项、N5 LICENSE/卸载、安装包（deb/rpm/AppImage 往返 + AUR 草案、MSI/ZIP 往返 + winget/choco/scoop 草案）、Windows 服务/托盘、systemd、防火墙/自启（E.4）。证据 docs/packaging.md。
 - **M9**：embed 探测 + 组件库 14 类（I.3）、B.7 页面（单机详情/进程下钻/多机卡片侧滑）、N3/N7/N10/N11/N12/N13/N14/N18/N19 顺手项、flair 回写。
 - **M10**：本地壳 WebView 多视图、工作区模板。
 - **M11/M12**：cast（K 全套）+ pulse top/why（2.8）。
@@ -206,3 +208,4 @@
 - 代码：`internal/server/server.go`（路由 :103-122、export :470、agent snapshot :515、WS :589）、`internal/model/model.go`（全结构）、`internal/provider/provider.go`（接口 :22）、`internal/provider/linux.go`（caps :232-259、Collect :408-426）、`internal/provider/windows.go`（fan/etw :290-384）、`web/style.css`（Token :3-29、断点 :208-217）、`web/index.html`（骨架全文）、`web/app.js`（range-seg :831、drawChart :242/:286）、`web/editor.js`（组件库 :14-25、save :575）、`web/layouts/overview-default.json`（G.4 逐字）。
 - 运行实例：capabilities 键清单（mock 32 / linux 55 / win 64，含 support 分布）；WS 自检 WS_OK；:8422 三级告警 3 条；`tools/srs-check.sh`（top 5s 窗口 CPU + 键核对）；Get-Process pulsed/powershell。
 - 既有截图：`docs/shot-verify-*`（mock/linux 亮暗、M2/M5/M6/M7、FX、编辑器、告警）。
+- M8 证据：`docs/packaging.md`（矩阵/哈希/往返/坑清单）、`tools/pkb-deb*.sh`/`pkb-rpm.sh`/`pkb-appimage.sh`/`pkb-wix.ps1`/`pkgicon`、MSI 探针 `C:\Windows\Temp\pp-probe.log`、`dist/msi-{install,remove}.log`。

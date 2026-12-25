@@ -1,0 +1,28 @@
+# PKGBUILD — AUR 草案（M8；未推送 AUR，tag v0.8.0 未打）。
+# 校验：makepkg -si（有 go 工具链的 Arch 机器）。
+pkgname=pulse-pro
+pkgver=0.8.0
+pkgrel=1
+pkgdesc="Pulse Pro hardware monitor (SRS): single-binary monitor with Web UI, time-series store, alerts"
+arch=('x86_64')
+url="https://github.com/wfsyb/pulse-pro"
+license=('GPL-3.0-only')
+depends=('glibc')
+makedepends=('go')
+options=('!strip')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP') # tag 打出后填
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  export CGO_ENABLED=0
+  go build -trimpath -ldflags "-s -w -X main.version=${pkgver}" -o pulsed ./cmd/pulsed
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  install -Dm755 pulsed "${pkgdir}/usr/bin/pulsed"
+  install -Dm644 packaging/deb/etc/systemd/system/pulsed.service \
+    "${pkgdir}/etc/systemd/system/pulsed.service"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

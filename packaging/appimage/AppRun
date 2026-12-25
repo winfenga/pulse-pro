@@ -1,0 +1,5 @@
+#!/bin/sh
+# AppRun：AppImage 入口 → 内嵌 pulsed（Web UI 常驻，SRS 2.4）。
+SELF=$(readlink -f "$0")
+DIR=$(dirname "$SELF")
+exec "$DIR/usr/bin/pulsed" "$@"

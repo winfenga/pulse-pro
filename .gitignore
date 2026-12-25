@@ -15,3 +15,14 @@ tools/t-raw.ps1
 tools/wb.cs
 win-run.err
 docs/edge-test.png
+# M8 打包产物（M8 N4）
+dist/
+packaging/deb/opt/
+packaging/deb/usr/bin/
+packaging/rpm/SOURCES/
+packaging/rpm/BUILD/
+packaging/rpm/RPMS/
+packaging/rpm/BUILDROOT/
+packaging/appimage/AppDir/
+tools/wix311/
+tools/wix311-binaries.zip

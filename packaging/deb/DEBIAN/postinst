@@ -1,0 +1,10 @@
+#!/bin/sh
+# postinst：pulse 用户 + 数据目录 + systemd 使能（configure 时）。
+set -e
+id -u pulse >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin pulse
+mkdir -p /var/lib/pulse
+systemctl daemon-reload
+if [ "$1" = configure ]; then
+	systemctl enable --now pulsed || true
+fi
+exit 0

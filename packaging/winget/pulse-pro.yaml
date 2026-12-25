@@ -1,0 +1,33 @@
+# Pulse Pro - winget locale manifest (M8 N4 draft).
+# Publish path in microsoft/winget-pkgs: manifests/p/PulsePro/PulsePro/0.8.0/
+# (folder name + filename = pulse-pro.yaml? winget-pkgs uses <packageidentifier lower>.yaml).
+# InstallerType wix: msiexec silent by default; service + firewall rule come from
+# the MSI deferred custom actions (packaging/wix/pulse-pro.wxs).
+PackageIdentifier: PulsePro.PulsePro
+PackageVersion: 0.8.0
+PackageLocale: zh-CN
+Publisher: Pulse Pro
+PublisherUrl: https://github.com/pulse-pro/pulse-pro
+PublisherSupportUrl: https://github.com/pulse-pro/pulse-pro/issues
+PackageName: Pulse Pro
+License: GPL-3.0-only
+LicenseUrl: https://github.com/pulse-pro/pulse-pro/blob/main/LICENSE
+ShortDescription: Hardware/system monitor with web UI, Windows service and tray mode.
+Description: >-
+  Pulse Pro samples CPU/GPU/memory/disk/network plus temperature and power, and
+  serves a web UI (http://host:8420). As a Windows service it runs at boot under
+  LocalSystem (data dir %ProgramData%\Pulse); tray mode (-tray) gives a desktop
+  icon. Single Go binary, no runtime dependencies.
+Tags: |
+  monitor
+  hardware
+  system
+  temperature
+  power
+Installers:
+  - Architecture: x64
+    InstallerType: wix
+    InstallerUrl: https://github.com/pulse-pro/pulse-pro/releases/download/v0.8.0/pulse-pro-0.8.0-x64.msi
+    InstallerSha256: 7812B08B22CEB8EBFFD81F854A6A1D46BF4EDBDF2D8E6CFD0FAAD1AC1A57AFE9
+    ProductCode: '{FDB056FB-3C6A-4597-BF60-889560AD1F4C}'
+ManifestVersion: 1.6.0

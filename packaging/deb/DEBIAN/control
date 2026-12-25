@@ -1,0 +1,12 @@
+Package: pulse-pro
+Version: 0.8.0
+Architecture: amd64
+Maintainer: Pulse Pro <wfsyb@users.noreply.github.com>
+Section: utils
+Priority: optional
+Depends: libc6 (>= 2.35)
+Description: Pulse Pro hardware monitor (SRS)
+ Single-binary system monitor: CPU/memory/disk/GPU/NET metrics with process
+ attribution, embedded Web UI + WebSocket stream, time-series store with
+ automatic downsampling, alert engine, multi-node aggregation, tray (Win)
+ and Windows service / systemd (E.4). GPL-3.0-only.

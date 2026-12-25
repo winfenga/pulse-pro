@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- pulse-pro.wxs — M8 Windows MSI（WiX v3）：服务（ServiceInstall/Control）+ 防火墙规则 + 开始菜单托盘快捷方式。
+     构建：tools/pkb-wix.ps1（candle/light）。往返：msiexec /i → sc query PulsePro + healthz → /x 清。 -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <?define ProductVersion = "0.8.0" ?>
+  <?define UpgradeCode = "1F2E3D4C-5B6A-4789-9C01-2D3E4F5A6B7C" ?>
+  <Product Id="*" Name="Pulse Pro" Language="2052" Codepage="936"
+           Version="$(var.ProductVersion)" Manufacturer="Pulse Pro"
+           UpgradeCode="$(var.UpgradeCode)">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine"
+             Comments="Pulse Pro hardware monitor (SRS)" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Pulse Pro is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Feature Id="Main" Title="Pulse Pro" Level="1"
+             Description="Monitor + Windows service + firewall rule + tray shortcut">
+      <ComponentRef Id="BinariesComp" />
+      <ComponentRef Id="ServiceComp" />
+      <ComponentRef Id="ShortcutsComp" />
+    </Feature>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <!-- 目录无空格：ServiceInstall 的 ImagePath 由 KeyPath 格式化且 WiX v3 无 ImagePath 属性，
+             带空格路径 SCM 解析失败（1920）→ 用 PulsePro 免引号。 -->
+        <Directory Id="INSTALLDIR" Name="PulsePro" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppMenuDir" Name="Pulse Pro" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="BinariesComp" Guid="A1B2C3D4-E5F6-4708-9A0B-C1D2E3F4A5B6">
+        <File Id="PulsedExe" Source="..\..\pulsed.exe" KeyPath="yes" />
+        <File Id="LicenseF" Source="..\..\LICENSE" />
+        <File Id="UninstallPs" Source="..\..\uninstall.ps1" />
+        <RegistryValue Root="HKLM" Key="Software\Pulse Pro" Name="InstallDir"
+                       Type="string" Value="[INSTALLDIR]" />
+      </Component>
+
+      <Component Id="ServiceComp" Guid="B2C3D4E5-F6A7-4819-8B0C-D2E3F4A5B6C7">
+        <!-- 服务走 sc.exe CustomAction（M8 实测：ServiceInstall/ServiceControl 表行
+             被 InstallServices 5ms 空转跳过，StartServices 1920/30s 等待；sc 路径确定性）。
+             数据目录 %ProgramData%\Pulse（LocalSystem 稳定可写）。 -->
+        <RegistryValue Root="HKLM" Key="Software\Pulse Pro" Name="ServiceInstalled"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="AppMenuDir">
+      <Component Id="ShortcutsComp" Guid="C3D4E5F6-A7B8-492A-9C0D-E3F4A5B6C7D8">
+        <Shortcut Id="StartMenuTray" Name="Pulse Pro (tray)"
+                  Target="[INSTALLDIR]pulsed.exe" Arguments="-tray"
+                  Description="Pulse Pro tray monitor" />
+        <RemoveFolder Id="RemoveAppMenuDir" Directory="AppMenuDir" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Pulse Pro" Name="ShortcutInstalled"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!-- 防火墙入站规则（E.4）：netsh 显式加/删；uninstall.ps1 亦清同规则。
+         CA 工作目录 = ProgramFiles64Folder（C:\Program Files，两轮恒在且必被发射）：
+         remove 轮 RemoveFile 先删 INSTALLDIR，Directory="INSTALLDIR" 的 CA 因 cwd
+         失效 CreateProcess 失败（Note 1721，实测）；ExeCommand 必须配 Directory
+         （CNDL0037）；内置 SystemFolder 仅被 CA 引用时 light 不发射（LGHT0094）。 -->
+    <CustomAction Id="CA_FwAdd" Directory="ProgramFiles64Folder"
+                  ExeCommand='"C:\Windows\System32\netsh.exe" advfirewall firewall add rule name="Pulse Pro" dir=in action=allow protocol=TCP localport=8420'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="CA_FwDel" Directory="ProgramFiles64Folder"
+                  ExeCommand='"C:\Windows\System32\netsh.exe" advfirewall firewall delete rule name="Pulse Pro"'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- 服务生命周期：sc create（auto）→ start；卸载：stop → delete。Return=ignore 幂等。 -->
+    <CustomAction Id="CA_InstSvc" Directory="ProgramFiles64Folder"
+                  ExeCommand='"sc.exe" create PulsePro binPath= "\"[INSTALLDIR]pulsed.exe\" -service -addr 0.0.0.0:8420 -token demo1234 -data [ProgramDataFolder]Pulse" start= auto'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="CA_InstSvcStart" Directory="ProgramFiles64Folder"
+                  ExeCommand='sc.exe start PulsePro'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="CA_RmSvcStop" Directory="ProgramFiles64Folder"
+                  ExeCommand='sc.exe stop PulsePro'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="CA_RmSvc" Directory="ProgramFiles64Folder"
+                  ExeCommand='sc.exe delete PulsePro'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <!-- 探针 CA（存证）：Return=ignore 会吞掉 CA 内命令的真实输出（install 轮日志无 stdout），
+         把 sc query + netsh show rule 追加写到 Temp 文件，安装/卸载两轮各一次。
+         约束：Target 列 ≤255（ICE03）；netsh name 精确匹配（无通配）；
+         序列链 CA_FwAdd→CA_InstSvc / CA_FwDel→CA_RmSvcStop 保证探针看到终态。 -->
+    <CustomAction Id="CA_Probe" Directory="ProgramFiles64Folder"
+                  ExeCommand='cmd.exe /c "echo %DATE% %TIME% &gt;&gt;C:\Windows\Temp\pp-probe.log &amp; sc.exe query PulsePro &gt;&gt;C:\Windows\Temp\pp-probe.log 2&gt;&amp;1 &amp; netsh advfirewall firewall show rule name=\"Pulse Pro\" &gt;&gt;C:\Windows\Temp\pp-probe.log 2&gt;&amp;1"'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="CA_ProbeRm" Directory="ProgramFiles64Folder"
+                  ExeCommand='cmd.exe /c "echo %DATE% %TIME% &gt;&gt;C:\Windows\Temp\pp-probe.log &amp; sc.exe query PulsePro &gt;&gt;C:\Windows\Temp\pp-probe.log 2&gt;&amp;1 &amp; netsh advfirewall firewall show rule name=\"Pulse Pro\" &gt;&gt;C:\Windows\Temp\pp-probe.log 2&gt;&amp;1"'
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CA_FwAdd" Before="CA_InstSvc"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="CA_InstSvc" Before="InstallFinalize"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="CA_InstSvcStart" After="CA_InstSvc"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="CA_Probe" After="CA_InstSvcStart"><![CDATA[NOT REMOVE]]></Custom>
+      <Custom Action="CA_FwDel" Before="CA_RmSvcStop"><![CDATA[REMOVE]]></Custom>
+      <Custom Action="CA_RmSvcStop" Before="CA_RmSvc"><![CDATA[REMOVE]]></Custom>
+      <Custom Action="CA_RmSvc" Before="InstallFinalize"><![CDATA[REMOVE]]></Custom>
+      <Custom Action="CA_ProbeRm" After="CA_RmSvc"><![CDATA[REMOVE]]></Custom>
+    </InstallExecuteSequence>
+  </Product>
+</Wix>

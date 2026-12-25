@@ -1,0 +1,11 @@
+[Unit]
+Description=Pulse Pro hardware monitor (SRS)
+After=network.target
+
+[Service]
+ExecStart=/opt/pulse-pro/pulsed -addr 0.0.0.0:8420 -token demo1234 -data /var/lib/pulse
+Restart=on-failure
+User=pulse
+
+[Install]
+WantedBy=multi-user.target

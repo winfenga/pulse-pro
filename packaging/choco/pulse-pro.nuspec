@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pulse Pro - Chocolatey package (M8 N4 draft). choco pack here; publish to
+     chocolatey.org. tools\ holds install/uninstall scripts (same MSI asset). -->
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>pulse-pro</id>
+    <version>0.8.0</version>
+    <title>Pulse Pro</title>
+    <authors>Pulse Pro</authors>
+    <projectUrl>https://github.com/pulse-pro/pulse-pro</projectUrl>
+    <licenseUrl>https://github.com/pulse-pro/pulse-pro/blob/main/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <projectSourceUrl>https://github.com/pulse-pro/pulse-pro</projectSourceUrl>
+    <docsUrl>https://github.com/pulse-pro/pulse-pro/blob/main/docs/packaging.md</docsUrl>
+    <bugTrackerUrl>https://github.com/pulse-pro/pulse-pro/issues</bugTrackerUrl>
+    <description>Pulse Pro monitors CPU/GPU/memory/disk/network plus temperature and power and serves a web UI. Installs as a Windows service (boot start, LocalSystem, data dir %ProgramData%\Pulse) with a firewall rule for port 8420; tray mode available via pulsed.exe -tray.</description>
+    <summary>Hardware/system monitor with web UI, Windows service and tray mode.</summary>
+    <tags>monitor hardware system temperature power service tray</tags>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools\" />
+  </files>
+</package>

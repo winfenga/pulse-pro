@@ -369,7 +369,7 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 | M5 | 多机汇集 + mDNS + 只读分享 + 大屏 | ✅（push/pull/mDNS 三源 + 只读分享 + 历史回看 UI + 大屏模式开关已有） |
 | M6 | eBPF 下钻 + 会话录制回放 + 打包发布 | ✅（eBPF 探测 + tracefs 计数；attach 类待原生；Dockerfile/Makefile/install 就绪，镜像待有 docker 验） |
 | M7 | WindowsProvider（PDH/ETW/WMI/D3DKMT/LHM） | ✅（§5-M7；ETW attach 类与 D3DKMT perf 如实遗留 §6.16） |
-| M8 | 安装包/服务/托盘 | ⬜（install.sh/systemd 已铺路） |
+| M8 | 安装包/服务/托盘 | ✅（N4：deb/rpm/AppImage 往返 + AUR 草案；MSI/便携 ZIP 往返；winget/choco/scoop 清单草案；systemd + SCM 服务；-tray；GPLv3 LICENSE；uninstall.ps1；开销终测见 §10 与 docs/packaging.md） |
 | M9/M10 | 14 类组件 + embed 探测降级 + 本地壳多视图 | ⬜ |
 | M11/M12 | pulse-run/pulse-tee + cast 协议与面板 | ⬜ |
 | M13/M14 | Agent 快照层 ✅ 骨架 + MCP 工具集 | 🔶 骨架 |
@@ -382,3 +382,15 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 - 提交序列见 `git log --oneline`；约定：每个可运行状态提交一次，message 写 SRS 章节号
 - 未跟踪噪音：`/pulsed` 二进制、`data/`、`*.log`（.gitignore 已列）
 - 2026-12-24：`.gitignore` `pulsed` → `/pulsed`——原模式连 `cmd/pulsed/` 目录一起吞，`main.go` 从未进过 git；已修复并随本轮提交入库
+- 2026-12-25：M8 N4 提交（packaging/* + tools/pkb-* + pkgicon + uninstall.ps1 + docs/packaging.md + .gitignore 增补 + 本文件/SRS-CHECK 更新）
+
+---
+
+## 10. M8 复验证据（2026-12-25）
+
+> 全量矩阵/哈希/往返命令/坑清单见 `docs/packaging.md`；此处只记结论与已知残留。
+
+- **开销终测（N2 关闭）**：linux 环满实例 stats 环 heap 33–56 MB、tick 13–25 ms @1s（1.3–2.5% 单核）✅；win 服务形态 WS 稳定 ~67 MB（此前 1.8 GB = 环增长 + GC 未跑瞬态，记录）；托盘 233 MB（含 UI/debug 口径，如实）；24 powershell 孤儿 = kill 重启残留（Stop 仅干净 stop 回收，记录）。
+- **包往返**：deb（install→enabled+active→healthz→purge 净）/ rpm（同 + erase 净）/ AppImage（TOOL_OK + 解包 + :8461 healthz ok）/ MSI（install 0 + STATE 4 RUNNING + healthz + 防火墙 1 条 enabled；remove 0 + 1060 + 规则 0 + 目录 False）/ ZIP（根级四文件）。哈希见 docs/packaging.md §0。
+- **服务/托盘/卸载**：SCM 服务走 `x/sys/windows/svc` v0.51.0（26H2 raw syscall 被孤儿化教训）；`-tray` 实例 :8450 常驻；`uninstall.ps1 [-KeepData]` 实测跑通；LICENSE=GPLv3（N5 关闭）。
+- **已知残留（如实）**：服务 stop 22s（runMain ~21s，~12s 未归因）；winget/choco/scoop 清单为草案（release URL 待发布，hash/ProductCode 已填）；AUR PKGBUILD 未实测（WSL 无 pacman）；ARM64 未实测；MSI 探针日志 netsh/sc 中文输出为 GBK（探针文件按 UTF-8 读显乱码， cosmetic）。

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Pulse Pro
+Comment=Hardware monitor (SRS)
+Exec=pulsed
+Icon=pulse-pro
+Categories=System;Monitor;
+Terminal=false

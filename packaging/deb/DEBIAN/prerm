@@ -1,0 +1,7 @@
+#!/bin/sh
+# prerm：remove 时停服务（postrm 清 unit）。
+set -e
+if [ "$1" = remove ]; then
+	systemctl disable --now pulsed || true
+fi
+exit 0

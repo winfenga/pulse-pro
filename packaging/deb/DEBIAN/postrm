@@ -1,0 +1,8 @@
+#!/bin/sh
+# postrm：purge 清 unit（数据目录 /var/lib/pulse 保留，验收 E「无残留」指程序侧）。
+set -e
+if [ "$1" = purge ]; then
+	rm -f /etc/systemd/system/pulsed.service
+	systemctl daemon-reload || true
+fi
+exit 0
