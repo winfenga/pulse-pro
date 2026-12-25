@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -42,8 +43,7 @@ func main() {
 	interval := flag.Int("interval", 1000, "采集间隔 ms（100ms 高频可开关，5 章）")
 	nodeID := flag.String("node", "", "节点 ID（默认主机名）")
 	dataDir := flag.String("data", "", "数据目录（默认 ~/.local/share/pulse）")
-	debug := flag.Bool("debug", false, "WS 调试日志（帧/发送/ack，§6.1）")
-	debugFlag = *debug
+	debug := flag.Bool("debug", false, "调试日志（WS 帧/发送/ack + tick 分拍计时 + 环/堆统计，§6.1 / M8 N2）")
 	historyOn := flag.Bool("history", true, "落盘时序库与自动降采样（M2 / 2.7；关闭则只用内存环）")
 	alertsFile := flag.String("alerts", "", "告警规则 JSON（数组；同 key+op+level 覆盖内置，其余追加，2.3）")
 	compactMin := flag.Int("compact-every", 5, "落盘库压实周期（分钟）")
@@ -55,7 +55,9 @@ func main() {
 	sessionPath := flag.String("session", "", "replay provider 的会话文件（-provider replay 用；默认取最新）")
 	sessKeepDays := flag.Int("session-keep-days", 7, "会话保留天数（§6.15③；≤0 = 不按天过期）")
 	sessMaxKeep := flag.Int("session-max", 0, "会话数上限：只保留最新 N 个归档（0 = 不限）")
+	noAdapt := flag.Bool("no-adapt", false, "关闭自动降级（SRS 5 章：低资源时自动降级采集频率；默认开）")
 	flag.Parse()
+	debugFlag = *debug // M8 N2 修：原在 Parse 前赋值，恒为默认 false（-debug 对 main 侧日志从未生效）
 
 	if *nodeID == "" {
 		hn, err := os.Hostname()
@@ -84,7 +86,7 @@ func main() {
 		*sessionPath = provider.LatestSessionFile(filepath.Join(*dataDir, "sessions"))
 	}
 	prov, err := provider.New(*provName, provider.Config{NodeID: *nodeID, IntervalMs: *interval,
-		SessionPath: *sessionPath})
+		SessionPath: *sessionPath, Debug: *debug})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -136,23 +138,32 @@ func main() {
 	// 采集循环：Collect + Processes + ProcessSamples -> Store(发号) -> Hub 广播。
 	// 顺序固定：ProcessSamples（linux 侧）依赖 Processes 的最近一次结果。
 	tick := func() {
+		var ph [8]time.Duration // M8 N2：分拍计时（-debug 打开才打）
+		markT := time.Now()
+		mark := func(i int) { ph[i] = time.Since(markT); markT = time.Now() }
 		samples, err := prov.Collect(ctx)
 		if err != nil {
 			log.Printf("collect: %v", err)
 		}
+		mark(0)
 		var procs []model.ProcessInfo
 		if ps, err := prov.Processes(ctx); err == nil {
 			procs = ps
 			store.SetProcesses(ps)
 		}
+		mark(1)
 		if ps, err := prov.ProcessSamples(ctx); err == nil {
 			samples = append(samples, ps...)
 		}
+		mark(2)
 		assigned := store.Push(samples)
+		mark(3)
 		hub.BroadcastSamples(assigned)
+		mark(4)
 		if tdb != nil {
 			tdb.Append(assigned)
 		}
+		mark(5)
 		if rec != nil {
 			var ac *int
 			if engine != nil {
@@ -161,6 +172,7 @@ func main() {
 			}
 			rec.Append(assigned, procs, ac)
 		}
+		mark(6)
 		if engine != nil {
 			if evs := engine.Evaluate(store); len(evs) > 0 {
 				// G.1 alert 帧：{type:"alert", alerts:[...]}（active/cleared 都走这条）
@@ -168,17 +180,53 @@ func main() {
 				engine.Flush(*dataDir)
 			}
 		}
+		mark(7)
+		if debugFlag {
+			log.Printf("tick: collect=%v procs=%v psamples=%v push=%v bcast=%v tdb=%v rec=%v alerts=%v",
+				ph[0], ph[1], ph[2], ph[3], ph[4], ph[5], ph[6], ph[7])
+		}
 	}
 	tick() // 先采一拍，Web 首屏即有数据
 	go func() {
-		t := time.NewTicker(time.Duration(*interval) * time.Millisecond)
+		// M8 N2 / SRS 5 章：低资源自动降级采集频率（默认开，-no-adapt 关）：
+		// tick 耗时 EMA > 60% 间隔 → 间隔 ×2（上限 ×5）；< 20% → 逐级恢复。
+		base := time.Duration(*interval) * time.Millisecond
+		eff := base
+		var emaMs float64
+		t := time.NewTicker(eff)
 		defer t.Stop()
+		var ticks int
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
+				t0 := time.Now()
 				tick()
+				emaMs = emaMs*0.7 + float64(time.Since(t0).Microseconds())/1000*0.3
+				ticks++
+				if debugFlag && ticks%60 == 0 {
+					st := store.Stats()
+					var ms runtime.MemStats
+					runtime.ReadMemStats(&ms)
+					log.Printf("stats: rings=%d procRings=%d pts=%d/%d | tick ema=%.0fms eff=%s | heap=%dMB",
+						st.Rings, st.ProcRings, st.RingPoints, st.ProcPoints, emaMs, eff, ms.HeapAlloc>>20)
+				}
+				if *noAdapt {
+					continue
+				}
+				if emaMs > 0.6*float64(base.Milliseconds()) && eff*2 <= base*5 {
+					eff *= 2
+					t.Reset(eff)
+					dbgMain("adapt: degrade interval -> %s (tick ema %.0fms)", eff, emaMs)
+				} else if emaMs < 0.2*float64(base.Milliseconds()) && eff > base {
+					eff /= 2
+					if eff < base {
+						eff = base
+					}
+					t.Reset(eff)
+					dbgMain("adapt: recover interval -> %s", eff)
+				}
 			}
 		}
 	}()

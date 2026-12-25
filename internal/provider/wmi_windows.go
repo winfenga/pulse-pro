@@ -9,8 +9,10 @@ package provider
 // 语义：WMI 是「外部程序读数」，source 一律标 wmi / powercfg / etw，不与 PDH 原生读数混同。
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,6 +100,13 @@ $o=[pscustomobject]@{
 }
 $o | ConvertTo-Json -Compress -Depth 4`
 
+// wmiAuxScript M8 N2：powercfg batteryreport（XML 落文件）+ logman providers 探测（stdout）
+// 合并为一次 powershell spawn（原 refreshWMI 每轮 3 个 spawn；现每 30s 共 2 个）。
+const wmiAuxScript = `$ErrorActionPreference='SilentlyContinue'
+[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
+$null = powercfg /batteryreport /xml /output '%s'
+logman query providers`
+
 func runPS(script string) (string, bool) {
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive",
 		"-ExecutionPolicy", "Bypass", "-Command", script)
@@ -123,9 +132,9 @@ func refreshWMI(w *wmiLayer) {
 	w.fetchedAt = time.Now()
 	w.mu.Unlock()
 
-	// 电池报告（powercfg，XML）：健康度 = 满充 / 设计（estimate）
+	// 电池报告（powercfg，XML）：健康度 = 满充 / 设计（estimate）+ ETW 探测（logman），一次 spawn（M8 N2）
 	tmp := filepath.Join(os.TempDir(), "pulse-battery-report.xml")
-	if _, ok := runPS("$null = powercfg /batteryreport /xml /output '" + strings.ReplaceAll(tmp, "'", "") + "'"); ok {
+	if out, ok := runPS(fmt.Sprintf(wmiAuxScript, strings.ReplaceAll(tmp, "'", ""))); ok {
 		if b, err := os.ReadFile(tmp); err == nil {
 			var rep struct {
 				XMLName   xml.Name `xml:"BatteryReport"`
@@ -147,11 +156,7 @@ func refreshWMI(w *wmiLayer) {
 				w.mu.Unlock()
 			}
 		}
-		os.Remove(tmp)
-	}
-
-	// ETW 内核提供者探测（logman）：Windows 侧承担 eBPF 等价角色（SRS E.6）
-	if out, ok := runPS("logman query providers"); ok {
+		// ETW 内核提供者探测（logman）：Windows 侧承担 eBPF 等价角色（SRS E.6）
 		etw := map[string]bool{}
 		for _, p := range []string{"Microsoft-Windows-Kernel-Process",
 			"Microsoft-Windows-Kernel-Disk", "Microsoft-Windows-Kernel-Network",
@@ -161,6 +166,7 @@ func refreshWMI(w *wmiLayer) {
 		w.mu.Lock()
 		w.etw = etw
 		w.mu.Unlock()
+		os.Remove(tmp)
 	}
 }
 
@@ -174,12 +180,19 @@ func (w *wmiLayer) snapshot() (wmiInfo, batteryReport, map[string]bool, bool) {
 	return w.info, w.batt, w.etw, true
 }
 
-// startWMIRefresher 后台每 30s 刷新（首次同步刷一次，避免启动即空）。
-func startWMIRefresher(w *wmiLayer) {
+// startWMIRefresher 后台每 30s 刷新（首次同步刷一次，避免启动即空）；随 ctx 退出（M8 N2：Stop 可回收）。
+func startWMIRefresher(w *wmiLayer, ctx context.Context) {
 	refreshWMI(w)
 	go func() {
-		for range time.Tick(30 * time.Second) {
-			refreshWMI(w)
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				refreshWMI(w)
+			}
 		}
 	}()
 }

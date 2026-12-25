@@ -16,6 +16,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"log"
 	"os/exec"
 	"runtime"
 	"sort"
@@ -130,6 +131,7 @@ type WindowsProvider struct {
 	counters    map[string]uintptr // role -> PDH 句柄（标量）；缺失角色不登记（如实）
 	missing     map[string]string  // role -> 失败原因
 	adapters    []d3dkmtAdapter
+	d3dkmtCache map[uintptr]d3dkmtCacheEnt // M8 N2：D3DKMT perf 缓存（慢 WDDM 调用，~500ms/次）
 	lhm         *lhmLayer
 	wmi         *wmiLayer
 	perf        *perfLayer
@@ -146,7 +148,17 @@ type WindowsProvider struct {
 func NewWindowsProvider(cfg Config) *WindowsProvider {
 	return &WindowsProvider{cfg: cfg, counters: map[string]uintptr{},
 		missing: map[string]string{}, ncpu: runtime.NumCPU(),
-		lastProcCPU: map[int]float64{}}
+		lastProcCPU: map[int]float64{}, d3dkmtCache: map[uintptr]d3dkmtCacheEnt{}}
+}
+
+// d3dkmtPerfTTL M8 N2：D3DKMT perf 缓存周期——D3DKMTQueryAdapterInfo 是慢 WDDM 调用
+// （实测 ~250–500ms/适配器，占 Collect 96%）；温度/功耗/风扇是慢变量，15s 足够（source=d3dkmt 如实）。
+const d3dkmtPerfTTL = 15 * time.Second
+
+type d3dkmtCacheEnt struct {
+	at time.Time
+	pd d3dkmtAdapterPerfData
+	ok bool
 }
 
 // newWindowsProvider 工厂入口（provider.New 用；非 Windows 平台见 provider_windows_stub.go）。
@@ -203,7 +215,7 @@ func (p *WindowsProvider) Start(ctx context.Context) error {
 	p.lhm = newLHMLayer()
 	p.lhm.start()
 	p.wmi = &wmiLayer{}
-	startWMIRefresher(p.wmi)
+	startWMIRefresher(p.wmi, ctx)
 	p.perf = &perfLayer{}
 	p.perf.start()
 	p.caps = p.buildCaps()
@@ -215,6 +227,9 @@ func (p *WindowsProvider) Stop() error {
 	defer p.mu.Unlock()
 	pdhCloseQuery(p.pdhQuery)
 	p.pdhQuery = 0
+	if p.perf != nil {
+		p.perf.stop() // M8 N2：回收常驻 powershell（旧：断管孤儿累积，实测 6 个 ×61MB）
+	}
 	return nil
 }
 
@@ -410,7 +425,11 @@ func (p *WindowsProvider) Collect(ctx context.Context) ([]model.Sample, error) {
 	if p.pdhQuery == 0 {
 		return nil, fmt.Errorf("windows provider: PDH 查询未打开")
 	}
+	// M8 N2：-debug 子段计时（collect 实测 ~650ms/tick，定位大头）
+	var dPdh, dSnap, dD3dk, dLhm, dSmi, dWmi time.Duration
+	tSub := time.Now()
 	_ = pdhCollectQuery(p.pdhQuery)
+	dPdh = time.Since(tSub)
 	perf := p.perf.snapshot()
 
 	add := func(key string, v float64, unit, src string) {
@@ -452,7 +471,11 @@ func (p *WindowsProvider) Collect(ctx context.Context) ([]model.Sample, error) {
 	if t := getTickCount64(); t > 0 {
 		add("system.uptime_s", float64(t)/1000, "s", "kernel32")
 	}
-	if procs := snapshotProcesses(); len(procs) > 0 {
+	if procs := func() []model.ProcessInfo {
+		tSub = time.Now()
+		defer func() { dSnap = time.Since(tSub) }()
+		return snapshotProcesses()
+	}(); len(procs) > 0 {
 		add("system.process.count", float64(len(procs)), "count", "kernel32")
 	}
 	if v, ok := pdhValueDouble(p.counters["sys_threads"]); ok {
@@ -528,25 +551,37 @@ func (p *WindowsProvider) Collect(ctx context.Context) ([]model.Sample, error) {
 		sm.Attribution = &model.Attribution{ProcessID: pid}
 		out = append(out, sm)
 	}
-	for _, a := range p.adapters {
-		if pd, ok := d3dkmtPerfData(a.Handle); ok {
-			id := fmt.Sprintf("gpu.%d", a.Idx)
-			if pd.Temperature > 0 {
-				add(id+".temp_c", float64(pd.Temperature)/10, "C", "d3dkmt")
+	tSub = time.Now()
+	if p.d3dkmtOK { // M8 N2：无适配器有 perf 数据 → 整段跳过（本机驱动无 ADAPTERPERFDATA，实测空转 520ms/tick）
+		for _, a := range p.adapters {
+			c, ok := p.d3dkmtCache[a.Handle]
+			if !ok || time.Since(c.at) > d3dkmtPerfTTL {
+				pd, ok2 := d3dkmtPerfData(a.Handle)
+				c = d3dkmtCacheEnt{at: time.Now(), pd: pd, ok: ok2}
+				p.d3dkmtCache[a.Handle] = c
 			}
-			if pd.Power > 0 {
-				add(id+".power.percent", float64(pd.Power)/10, "%", "d3dkmt")
-			}
-			if pd.FanRPM > 0 {
-				add(id+".fan.rpm", float64(pd.FanRPM), "RPM", "d3dkmt")
-			}
-			if pd.MemoryFrequency > 0 {
-				add(id+".memory.clock_mhz", float64(pd.MemoryFrequency)/1e6, "MHz", "d3dkmt")
+			if c.ok {
+				pd := c.pd
+				id := fmt.Sprintf("gpu.%d", a.Idx)
+				if pd.Temperature > 0 {
+					add(id+".temp_c", float64(pd.Temperature)/10, "C", "d3dkmt")
+				}
+				if pd.Power > 0 {
+					add(id+".power.percent", float64(pd.Power)/10, "%", "d3dkmt")
+				}
+				if pd.FanRPM > 0 {
+					add(id+".fan.rpm", float64(pd.FanRPM), "RPM", "d3dkmt")
+				}
+				if pd.MemoryFrequency > 0 {
+					add(id+".memory.clock_mhz", float64(pd.MemoryFrequency)/1e6, "MHz", "d3dkmt")
+				}
 			}
 		}
 	}
+	dD3dk = time.Since(tSub)
 
 	// --- LHM（CPU 功耗 / 温度 / 风扇 / 时钟）---
+	tSub = time.Now()
 	if r, ok := p.lhm.readings(); ok {
 		if r.CPUTempOK {
 			add("cooling.cpu.temp_c", r.CPUTempC, "C", "lhm")
@@ -571,8 +606,10 @@ func (p *WindowsProvider) Collect(ctx context.Context) ([]model.Sample, error) {
 			add("cpu.total.clock_mhz", r.ClockMHz, "MHz", "lhm")
 		}
 	}
+	dLhm = time.Since(tSub)
 
 	// --- NVML 兜底（有 nvidia-smi 才走）---
+	tSub = time.Now()
 	if p.nvsmi != "" {
 		if rows, ok := gpuSmiRows(p.nvsmi, "name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw"); ok {
 			for i, r := range rows {
@@ -591,6 +628,7 @@ func (p *WindowsProvider) Collect(ctx context.Context) ([]model.Sample, error) {
 	}
 
 	// --- 电池（WMI + powercfg + GetSystemPowerStatus）---
+	tSub = time.Now()
 	if w, _, _, ok := p.wmi.snapshot(); ok {
 		if len(w.Batt) > 0 {
 			b := w.Batt[0]
@@ -614,6 +652,13 @@ func (p *WindowsProvider) Collect(ctx context.Context) ([]model.Sample, error) {
 			h := br.FullChargeCapacityMWh / br.DesignCapacityMWh * 100
 			addEst("battery.health.percent", h, "percent", "powercfg")
 		}
+	}
+	dWmi = time.Since(tSub)
+	dSmi = 0 // NVML 段并入上一段计时（本机无 nvidia-smi，恒 0）
+
+	if p.cfg.Debug {
+		log.Printf("win collect: pdh=%v snap=%v d3dkmt=%v lhm=%v smi=%v wmi=%v total=%v samples=%d",
+			dPdh, dSnap, dD3dk, dLhm, dSmi, dWmi, time.Since(now), len(out))
 	}
 
 	p.lastCollect = now

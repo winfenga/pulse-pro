@@ -10,22 +10,69 @@ import (
 const ringCapacity = 3600 // 每指标保留 ~1h @1s；M2 换 SQLite 降采样
 
 // procRingCapacity 每（指标 × 进程）保留的归因历史点数（M2 堆叠归因，§6.11）。
-const procRingCapacity = 1800
+// M8 N2：1800→900（15min）——堆叠图主用短窗（5min/1h），环外区间由落盘库回落（/api/v1/history 的 source/warnings）。
+const procRingCapacity = 900
+
+// procRingPidCap 每归因键保留的进程数上限（M8 N2）。
+// 旧实现无上限：每个新 pid 建环、死环永不清理（Windows 侧 WMI refresher 每 30s spawn 新 powershell、
+// pid 滚动 churn，归因环 2.5h 膨胀到 ~1.7GB）。现在每键只留「最新值 Top N」——
+// 堆叠图本来就取 Top N（ProcHistory limit），语义不损失。
+const procRingPidCap = 192
+
+// ringPt 紧凑环点：History/ProcHistory 只读 ts/val/est 三字段；完整 Sample（~144B + Attribution ~48B）
+// 是其 ~8 倍开销。空值样本不入环（等价旧 History 跳过 Value==nil 的语义）。
+type ringPt struct {
+	ts  int64
+	val float64
+	est bool
+}
+
+// ring 定容环形缓冲（M8 N2：替代 append+reslice——旧法环满后 reslice 保留整个底层数组，
+// 双倍浪费 + GC 抖动；环形缓冲 O(1) push、零浪费、内存可预算）。
+type ring struct {
+	pts    []ringPt
+	head   int     // 下一写入位
+	n      int     // 当前点数
+	latest float64 // 最近值（每键 pid 上限淘汰的判据）
+}
+
+func newRing(capacity int) *ring {
+	return &ring{pts: make([]ringPt, capacity)}
+}
+
+func (r *ring) push(p ringPt) {
+	r.pts[r.head] = p
+	r.head = (r.head + 1) % len(r.pts)
+	if r.n < len(r.pts) {
+		r.n++
+	}
+	r.latest = p.val
+}
+
+// all 按时间序（旧→新）返回副本。
+func (r *ring) all() []ringPt {
+	out := make([]ringPt, 0, r.n)
+	if r.n < len(r.pts) {
+		return append(out, r.pts[:r.head]...)
+	}
+	out = append(out, r.pts[r.head:]...)
+	return append(out, r.pts[:r.head]...)
+}
 
 // Store 内存时序存储 + 最新快照 + seq 发号器（G.2）。
 type Store struct {
 	mu       sync.RWMutex
 	seq      uint64
 	latest   map[string]Sample
-	rings    map[string][]Sample
-	prings   map[string][]Sample // "metricKey|pid" -> 归因历史（2.2 堆叠面积图）
+	rings    map[string]*ring
+	prings   map[string]*ring // "metricKey|pid" -> 归因历史（2.2 堆叠面积图）
 	procName map[int]string
 	procs    []ProcessInfo
 }
 
 func NewStore() *Store {
-	return &Store{latest: map[string]Sample{}, rings: map[string][]Sample{},
-		prings: map[string][]Sample{}, procName: map[int]string{}}
+	return &Store{latest: map[string]Sample{}, rings: map[string]*ring{},
+		prings: map[string]*ring{}, procName: map[int]string{}}
 }
 
 // Push 发号、入环、更新最新值；返回带 seq 的副本。
@@ -38,22 +85,49 @@ func (s *Store) Push(in []Sample) []Sample {
 		s.seq++
 		sm.Seq = s.seq
 		s.latest[sm.MetricKey] = sm
-		r := append(s.rings[sm.MetricKey], sm)
-		if len(r) > ringCapacity {
-			r = r[len(r)-ringCapacity:]
-		}
-		s.rings[sm.MetricKey] = r
-		if sm.Attribution != nil && sm.Attribution.ProcessID > 0 {
-			pk := procRingKey(sm.MetricKey, sm.Attribution.ProcessID)
-			pr := append(s.prings[pk], sm)
-			if len(pr) > procRingCapacity {
-				pr = pr[len(pr)-procRingCapacity:]
+		if sm.Value != nil {
+			v := *sm.Value
+			pt := ringPt{ts: sm.TS, val: v, est: sm.Estimate}
+			r := s.rings[sm.MetricKey]
+			if r == nil {
+				r = newRing(ringCapacity)
+				s.rings[sm.MetricKey] = r
 			}
-			s.prings[pk] = pr
+			r.push(pt)
+			if sm.Attribution != nil && sm.Attribution.ProcessID > 0 {
+				pk := procRingKey(sm.MetricKey, sm.Attribution.ProcessID)
+				pr := s.prings[pk]
+				if pr == nil {
+					s.evictProcRingLocked(sm.MetricKey) // 每键 pid 上限（M8 N2）
+					pr = newRing(procRingCapacity)
+					s.prings[pk] = pr
+				}
+				pr.push(pt)
+			}
 		}
 		out = append(out, sm)
 	}
 	return out
+}
+
+// evictProcRingLocked 每键 pid 上限：该键环数 ≥ procRingPidCap 时淘汰最新值最小者
+// （堆叠图取 Top N，被淘汰的本就是不可见系列）。
+func (s *Store) evictProcRingLocked(key string) {
+	prefix := key + "|"
+	n := 0
+	worst, worstVal := "", 0.0
+	for pk, r := range s.prings {
+		if !strings.HasPrefix(pk, prefix) {
+			continue
+		}
+		n++
+		if n == 1 || r.latest < worstVal {
+			worst, worstVal = pk, r.latest
+		}
+	}
+	if n >= procRingPidCap {
+		delete(s.prings, worst)
+	}
 }
 
 // procRingKey 归因环键：metricKey|pid。
@@ -102,26 +176,26 @@ func (s *Store) History(key string, from, to int64, stepMs int64) []Point {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	ring := s.rings[key]
+	r := s.rings[key]
+	if r == nil {
+		return nil
+	}
 	var pts []Point
 	var cur Point
 	inited := false
-	for _, sm := range ring {
-		if sm.Value == nil {
+	for _, p := range r.all() {
+		if p.ts < from || p.ts > to {
 			continue
 		}
-		if sm.TS < from || sm.TS > to {
-			continue
-		}
-		bucket := sm.TS / stepMs * stepMs
+		bucket := p.ts / stepMs * stepMs
 		if !inited || bucket != cur.TS {
 			if inited {
 				pts = append(pts, cur)
 			}
-			cur = Point{TS: bucket, Avg: sm.Val(), N: 1}
+			cur = Point{TS: bucket, Avg: p.val, N: 1}
 			inited = true
 		} else {
-			cur.Avg = (cur.Avg*float64(cur.N) + sm.Val()) / float64(cur.N+1)
+			cur.Avg = (cur.Avg*float64(cur.N) + p.val) / float64(cur.N+1)
 			cur.N++
 		}
 	}
@@ -195,7 +269,7 @@ func (s *Store) ProcHistory(key string, from, to int64, stepMs int64, limit int)
 	}
 	byPid := map[int]*acc{}
 	prefix := key + "|"
-	for pk, ring := range s.prings {
+	for pk, r := range s.prings {
 		if !strings.HasPrefix(pk, prefix) {
 			continue
 		}
@@ -208,19 +282,19 @@ func (s *Store) ProcHistory(key string, from, to int64, stepMs int64, limit int)
 			a = &acc{pid: pid, buckets: map[int64]*Point{}}
 			byPid[pid] = a
 		}
-		for _, sm := range ring {
-			if sm.Value == nil || sm.TS < from || sm.TS > to {
+		for _, p := range r.all() {
+			if p.ts < from || p.ts > to {
 				continue
 			}
-			a.estimate = a.estimate || sm.Estimate
-			a.latest = sm.Val()
-			b := sm.TS / stepMs * stepMs
+			a.estimate = a.estimate || p.est
+			a.latest = p.val
+			b := p.ts / stepMs * stepMs
 			pt, ok := a.buckets[b]
 			if !ok {
 				pt = &Point{TS: b}
 				a.buckets[b] = pt
 			}
-			pt.Avg = (pt.Avg*float64(pt.N) + sm.Val()) / float64(pt.N+1)
+			pt.Avg = (pt.Avg*float64(pt.N) + p.val) / float64(pt.N+1)
 			pt.N++
 		}
 	}
@@ -239,4 +313,25 @@ func (s *Store) ProcHistory(key string, from, to int64, stepMs int64, limit int)
 		out = out[:limit]
 	}
 	return out
+}
+
+// StoreStats 环占用统计（-debug 周期日志；M8 N2 开销专项的证据面）。
+type StoreStats struct {
+	Rings      int `json:"rings"`      // 主环数（指标键）
+	ProcRings  int `json:"procRings"`  // 归因环数（键 × pid，≤ 键数 × procRingPidCap）
+	RingPoints int `json:"ringPoints"` // 主环总点数
+	ProcPoints int `json:"procPoints"` // 归因环总点数
+}
+
+func (s *Store) Stats() StoreStats {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	st := StoreStats{Rings: len(s.rings), ProcRings: len(s.prings)}
+	for _, r := range s.rings {
+		st.RingPoints += r.n
+	}
+	for _, r := range s.prings {
+		st.ProcPoints += r.n
+	}
+	return st
 }

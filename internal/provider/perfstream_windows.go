@@ -77,22 +77,26 @@ type perfSnap struct {
 const perfStreamScript = `$ErrorActionPreference='SilentlyContinue'
 [Console]::OutputEncoding=[System.Text.Encoding]::UTF8
 while($true){
- $o=[pscustomobject]@{
-  cores=@(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor | Select-Object Name,PercentProcessorTime)
-  procs=@(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Select-Object Name,IDProcess,PercentProcessorTime,WorkingSet,PrivateBytes,IOReadBytesPersec,IOWriteBytesPersec,ThreadCount)
-  gpueng=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine | Select-Object Name,UtilizationPercentage)
-  gpumem=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory | Select-Object Name,DedicatedUsage,TotalCommitted)
-  gpubymem=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory | Select-Object Name,DedicatedUsage)
-  disk=@(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk | Select-Object Name,DiskReadBytesPersec,DiskWriteBytesPersec,DiskReadsPersec,DiskWritesPersec)
-  net=@(Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface | Select-Object Name,BytesReceivedPersec,BytesSentPersec)
- }
- $o | ConvertTo-Json -Compress -Depth 4
+ try {
+  $o=[pscustomobject]@{
+   cores=@(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor | Select-Object Name,PercentProcessorTime)
+   procs=@(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | Select-Object Name,IDProcess,PercentProcessorTime,WorkingSet,PrivateBytes,IOReadBytesPersec,IOWriteBytesPersec,ThreadCount)
+   gpueng=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine | Select-Object Name,UtilizationPercentage)
+   gpumem=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory | Select-Object Name,DedicatedUsage,TotalCommitted)
+   gpubymem=@(Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUProcessMemory | Select-Object Name,DedicatedUsage)
+   disk=@(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk | Select-Object Name,DiskReadBytesPersec,DiskWriteBytesPersec,DiskReadsPersec,DiskWritesPersec)
+   net=@(Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface | Select-Object Name,BytesReceivedPersec,BytesSentPersec)
+  }
+ } catch { Start-Sleep -Seconds 2; continue }
+ # M8 N2：管道断开（Go 侧退出）→ 写出抛错即退，不再空转成孤儿 powershell
+ try { $o | ConvertTo-Json -Compress -Depth 4 } catch { exit 0 }
  Start-Sleep -Milliseconds 700
 }`
 
 type perfLayer struct {
 	mu     sync.Mutex
 	latest perfSnap
+	cmd    *exec.Cmd // M8 N2：常驻进程句柄，Stop 回收（断管后不再空转）
 }
 
 func (l *perfLayer) start() {
@@ -105,6 +109,9 @@ func (l *perfLayer) start() {
 	if err := cmd.Start(); err != nil {
 		return
 	}
+	l.mu.Lock()
+	l.cmd = cmd
+	l.mu.Unlock()
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
@@ -131,4 +138,14 @@ func (l *perfLayer) snapshot() perfSnap {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.latest
+}
+
+// stop M8 N2：回收常驻 powershell（Go 侧退出即 Kill，防孤儿累积——旧实现断管后脚本空转）。
+func (l *perfLayer) stop() {
+	l.mu.Lock()
+	cmd := l.cmd
+	l.mu.Unlock()
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
 }

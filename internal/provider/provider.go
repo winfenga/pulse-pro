@@ -16,6 +16,7 @@ type Config struct {
 	NodeID      string
 	IntervalMs  int
 	SessionPath string // replay：会话 NDJSON 文件（M6）
+	Debug       bool   // -debug：provider 内部分拍计时日志（M8 N2 开销定位）
 }
 
 // Provider 是所有平台实现的统一签名（G.3 的语言无关契约的 Go 表达）。

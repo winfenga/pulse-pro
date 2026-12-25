@@ -40,10 +40,22 @@ type LinuxProvider struct {
 	nvsmi          string            // nvidia-smi 路径（WSL 专用 /usr/lib/wsl/lib/nvidia-smi，附录 D.3）
 	lastProcs      []model.ProcessInfo
 	lastProcCPU    map[int]float64
-	pkgW           float64 // 最近一次 RAPL 整机功耗（每进程能耗归因模型用，E.5）
+	pssCache       map[int]procSlow // M8 N2：慢变进程信息缓存（smaps_rollup/cmdline，pssRefreshMs 刷新）
+	pkgW           float64          // 最近一次 RAPL 整机功耗（每进程能耗归因模型用，E.5）
 	pkgWAt         int64
 	traceDir       string  // tracefs 根（M6 eBPF 探测：/sys/kernel/tracing 或 debugfs）
 	traceRate      float64 // sched_switch 每秒次数（tracefs 计数采样）
+}
+
+// pssRefreshMs M8 N2：cmdline/smaps_rollup 是贵读且变化慢（PSS 分钟级漂移、cmdline 进程生命周期内静态），
+// 每 10s 刷新一次、其间复用 —— 每拍贵读次数 ~10x 降（linux provider ~95% CPU 的主要来源之一）。
+const pssRefreshMs = 10000
+
+// procSlow 进程慢变信息缓存条目。
+type procSlow struct {
+	pss int64
+	cmd string
+	at  int64
 }
 
 type gpuSysInput struct {
@@ -63,7 +75,8 @@ type hwmonInput struct {
 func NewLinuxProvider(cfg Config) *LinuxProvider {
 	return &LinuxProvider{cfg: cfg, prev: map[string][2]uint64{}, procPrev: map[int][3]uint64{},
 		ioPrev: map[int][2]uint64{}, ncpu: runtime.NumCPU(),
-		nvmeModel: map[string]string{}, lastProcCPU: map[int]float64{}}
+		nvmeModel: map[string]string{}, lastProcCPU: map[int]float64{},
+		pssCache: map[int]procSlow{}}
 }
 
 func (p *LinuxProvider) Name() string     { return "linux" }
@@ -797,29 +810,36 @@ func (p *LinuxProvider) Processes(ctx context.Context) ([]model.ProcessInfo, err
 			}
 		}
 		cpuByPid[pid] = cpu
-		cmd := ""
-		if cb, err := os.ReadFile("/proc/" + e.Name() + "/cmdline"); err == nil {
-			cmd = strings.ReplaceAll(string(cb), "\x00", " ")
-			if len(cmd) > 120 {
-				cmd = cmd[:120]
+		// M8 N2：cmdline/smaps_rollup 贵读且慢变 → pssRefreshMs 刷新、其间复用缓存
+		slow, hasSlow := p.pssCache[pid]
+		if !hasSlow || now-int64(slow.at) >= pssRefreshMs {
+			var si procSlow
+			si.at = now
+			if cb, err := os.ReadFile("/proc/" + e.Name() + "/cmdline"); err == nil {
+				si.cmd = strings.ReplaceAll(string(cb), "\x00", " ")
+				if len(si.cmd) > 120 {
+					si.cmd = si.cmd[:120]
+				}
 			}
+			// PSS（smaps_rollup 的 Pss 行，单位 kB）；无权限/内核不支持则留 0（不补 0，能力清单标 partial）
+			if ib, err := os.ReadFile("/proc/" + e.Name() + "/smaps_rollup"); err == nil {
+				for _, line := range strings.Split(string(ib), "\n") {
+					if strings.HasPrefix(line, "Pss:") {
+						f := strings.Fields(line)
+						if len(f) >= 2 {
+							kb, _ := strconv.ParseFloat(f[1], 64)
+							si.pss = int64(kb * 1024)
+						}
+						break
+					}
+				}
+			}
+			p.pssCache[pid] = si
+			slow = si
 		}
 		pi := model.ProcessInfo{PID: pid, Name: name, PPID: ppid,
 			CPUUtilPct: cpu, MemRSSBytes: int64(rssPages) * 4096,
-			Threads: threads, Cmdline: cmd}
-		// PSS（smaps_rollup 的 Pss 行，单位 kB）；无权限/内核不支持则留 0（不补 0，能力清单标 partial）
-		if ib, err := os.ReadFile("/proc/" + e.Name() + "/smaps_rollup"); err == nil {
-			for _, line := range strings.Split(string(ib), "\n") {
-				if strings.HasPrefix(line, "Pss:") {
-					f := strings.Fields(line)
-					if len(f) >= 2 {
-						kb, _ := strconv.ParseFloat(f[1], 64)
-						pi.MemPSSBytes = int64(kb * 1024)
-					}
-					break
-				}
-			}
-		}
+			Threads: threads, Cmdline: slow.cmd, MemPSSBytes: slow.pss}
 		// IO 累计字节（rchar / wchar）；速率差分在 ProcessSamples 里算
 		if ib, err := os.ReadFile("/proc/" + e.Name() + "/io"); err == nil {
 			var rchar, wchar uint64
@@ -839,6 +859,12 @@ func (p *LinuxProvider) Processes(ctx context.Context) ([]model.ProcessInfo, err
 			newIO[pid] = [2]uint64{rchar, wchar}
 		}
 		out = append(out, pi)
+	}
+	// M8 N2：pssCache 随 pid churn 清理（死 pid 不留条目）
+	for pid := range p.pssCache {
+		if _, ok := newPrev[pid]; !ok {
+			delete(p.pssCache, pid)
+		}
 	}
 	p.procPrev = newPrev
 	p.ioPrev = newIO
