@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"pulsepro/internal/alerts"
+	"pulsepro/internal/casts"
 	"pulsepro/internal/cluster"
 	"pulsepro/internal/model"
 	"pulsepro/internal/provider"
@@ -65,6 +66,8 @@ type options struct {
 	shellTmplID  string
 	shellEngine  string
 	shellDemo    bool
+	castKeepDays int
+	castStalled  int
 }
 
 func parseOptions() *options {
@@ -95,6 +98,8 @@ func parseOptions() *options {
 	shellTmpl := flag.String("shell-template", "monitor-wall", "初始工作区模板（monitor-wall|duty-wall|home-lab|bigscreen；I.9 四模板）")
 	shellEngine := flag.String("shell-engine", "auto", "壳引擎：auto|webview|browser（browser = 如实降级默认浏览器，H.6 口径）")
 	shellDemo := flag.Bool("shell-demo", false, "每 8s 循环切换模板 + 双向 postMessage 证据日志（M10 验证）")
+	castKeepDays := flag.Int("cast-keep-days", 7, "cast 会话留存天数（K.6 留存期与自动清理；≤0 不按天）")
+	castStalled := flag.Int("cast-stalled", 120, "cast stalled 阈值秒（K.5：无新字节且进程仍在 → 提示级告警，不杀进程）")
 	flag.Parse()
 	debugFlag = *debug // M8 N2 修：原在 Parse 前赋值，恒为默认 false（-debug 对 main 侧日志从未生效）
 
@@ -107,6 +112,7 @@ func parseOptions() *options {
 		serviceMode: *serviceMode, trayMode: *trayMode,
 		shellMode: *shellMode, shellURL: *shellURL, shellTmplID: *shellTmpl,
 		shellEngine: *shellEngine, shellDemo: *shellDemo,
+		castKeepDays: *castKeepDays, castStalled: *castStalled,
 	}
 	if o.nodeID == "" {
 		hn, err := os.Hostname()
@@ -130,6 +136,18 @@ func parseOptions() *options {
 }
 
 func main() {
+	// 2.8 CLI：pulse top / pulse why（pulsed 子命令；打包别名 pulse 见 packaging/）。
+	// 无桌面/无 TTY 环境正常工作（验收 H）。
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "top":
+			cliTop(append([]string{os.Args[0]}, os.Args[2:]...))
+			return
+		case "why":
+			cliWhy(append([]string{os.Args[0]}, os.Args[2:]...))
+			return
+		}
+	}
 	o := parseOptions()
 	svcLogPath = filepath.Join(o.dataDir, "pulse-svc.log")
 	svcLog("main enter serviceMode=%v args=%v", o.serviceMode, os.Args)
@@ -233,7 +251,17 @@ func runMain(o *options, extStop <-chan struct{}) {
 			rec = r
 		}
 	}
-	srv := server.New(prov, store, hub, o.tok, o.nodeID, o.dataDir, tdb, engine, agg, rec)
+	// M11/M12：Pulse Cast 会话存储（K.6）+ stalled 巡检（K.5）+ 留存期清理（K.6）
+	castStore := casts.New(filepath.Join(o.dataDir, "casts"), o.castKeepDays, o.castStalled, hub.Broadcast)
+	castStore.SetProcInfo(func(pid int) (float64, int64, bool) {
+		for _, p := range store.Processes() {
+			if p.PID == pid {
+				return p.CPUUtilPct, p.MemRSSBytes, true
+			}
+		}
+		return 0, 0, false
+	})
+	srv := server.New(prov, store, hub, o.tok, o.nodeID, o.dataDir, tdb, engine, agg, rec, castStore)
 	server.SetDebug(o.debug)
 
 	// M8 托盘（SRS 2.8：托盘常驻迷你曲线）：Windows 实装，其余平台如实跳过
@@ -386,6 +414,36 @@ func runMain(o *options, extStop <-chan struct{}) {
 			}
 		}()
 	}
+	// cast stalled 巡检（5s）+ 留存期清理（每小时）（K.5/K.6）
+	go func() {
+		t := time.NewTicker(5 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				castStore.StalledTick()
+			}
+		}
+	}()
+	go func() {
+		if n := castStore.Prune(time.Now()); n > 0 {
+			dbgMain("casts prune: removed=%d", n)
+		}
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if n := castStore.Prune(time.Now()); n > 0 {
+					dbgMain("casts prune: removed=%d", n)
+				}
+			}
+		}
+	}()
 	// M5：多机汇集——pull/mdns 节点轮询 + 本节点作为推送方
 	doneCh := make(chan struct{})
 	go agg.PollLoop(doneCh, 5*time.Second)
@@ -466,6 +524,8 @@ func runMain(o *options, extStop <-chan struct{}) {
 		fmt.Printf("  sessions   : %s（/api/v1/sessions；保留 %dd / 上限 %d）\n",
 			filepath.Join(o.dataDir, "sessions"), o.sessKeepDays, o.sessMaxKeep)
 	}
+	fmt.Printf("  casts      : %s（/api/v1/casts；保留 %dd / stalled %ds）\n",
+		filepath.Join(o.dataDir, "casts"), o.castKeepDays, o.castStalled)
 	if o.shellMode {
 		fmt.Printf("  shell      : -shell 多视图（template=%s engine=%s demo=%v；I.9/H.6）\n",
 			o.shellTmplID, o.shellEngine, o.shellDemo)

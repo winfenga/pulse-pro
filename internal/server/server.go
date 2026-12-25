@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"pulsepro/internal/alerts"
+	"pulsepro/internal/casts"
 	"pulsepro/internal/cluster"
 	"pulsepro/internal/model"
 	"pulsepro/internal/provider"
@@ -41,6 +42,7 @@ type Server struct {
 	engine  *alerts.Engine      // 告警引擎（M2 / 2.3）；nil = 未开
 	agg     *cluster.Aggregator // 多机汇集（M5 / 2.6）；nil = 未开
 	rec     *model.Sessions     // 会话录制（M6 / G.1 /api/v1/sessions）；nil = 未开
+	casts   *casts.Store        // Pulse Cast 会话（M11/M12 / K.6）；nil = 未开
 	shareMu sync.RWMutex
 	share   map[string]int64 // 只读分享 token -> 过期 ms（G.1 /api/v1/auth）
 	// M9（附录 H/I/J + G.1 补全）
@@ -53,9 +55,10 @@ type Server struct {
 }
 
 func New(prov provider.Provider, store *model.Store, hub *Hub, token, nodeID, dataDir string,
-	tdb *model.TDB, engine *alerts.Engine, agg *cluster.Aggregator, rec *model.Sessions) *Server {
+	tdb *model.TDB, engine *alerts.Engine, agg *cluster.Aggregator, rec *model.Sessions,
+	castStore *casts.Store) *Server {
 	s := &Server{prov: prov, store: store, hub: hub, token: token, nodeID: nodeID, dataDir: dataDir,
-		tdb: tdb, engine: engine, agg: agg, rec: rec, share: map[string]int64{},
+		tdb: tdb, engine: engine, agg: agg, rec: rec, casts: castStore, share: map[string]int64{},
 		embedCache: map[string]embedProbeCached{}, ctrlTokens: map[string]int64{}}
 	s.caps = model.CapabilityReport{
 		Platform:      prov.Platform(),
@@ -124,6 +127,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/nodes", s.require(s.handleNodes))
 	mux.HandleFunc("/api/v1/sessions", s.require(s.handleSessions))
 	mux.HandleFunc("/api/v1/sessions/replay", s.require(s.handleSessionReplay))
+	mux.HandleFunc("/api/v1/casts", s.require(s.handleCastsRoot))
+	mux.HandleFunc("/api/v1/casts/", s.require(s.handleCastsSub))
 	mux.HandleFunc("/api/v1/auth", s.handleAuth) // 签发只读分享链接（自身免鉴权）
 	mux.HandleFunc("/api/v1/layouts", s.require(s.handleLayouts))
 	mux.HandleFunc("/api/v1/export", s.require(s.handleExport))
@@ -604,7 +609,7 @@ func (s *Server) handleAgentSnapshot(w http.ResponseWriter, r *http.Request) {
 		"metrics":   metrics,
 		"processes": map[string]any{"total": len(procs), "top": topProcs},
 		"alerts":    alertSec,
-		"casts":     map[string]any{"count": 0},
+		"casts":     s.castsSection(maxItems),
 		"history":   histSec,
 		"layouts":   map[string]any{"embedded": true, "dir": s.dataDir},
 		"links": map[string]any{
@@ -647,6 +652,15 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	select {
 	case c.send <- capsMsg:
 	default:
+	}
+	// K.6 cast_hello：连接即推最近活跃 cast（同连接/同鉴权）
+	if hellos := s.castHelloFrames(); len(hellos) > 0 {
+		for _, b := range hellos {
+			select {
+			case c.send <- b:
+			default:
+			}
+		}
 	}
 
 	// 发送循环
@@ -699,6 +713,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 					Type       string   `json:"type"`
 					Keys       []string `json:"keys"`
 					IntervalMs int      `json:"intervalMs"`
+					CastID     string   `json:"castId"`
+					LastSeq    uint64   `json:"lastSeq"`
 				}
 				if json.Unmarshal(payload, &msg) != nil {
 					em, _ := json.Marshal(map[string]any{"type": "error", "code": "bad_json",
@@ -730,6 +746,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 					}
 				case "ping":
 					ws.writeText([]byte(`{"type":"pong"}`))
+				case "cast_ack":
+					// K.4：断连重连按 seq 增量补帧；补不上 → cast_gap「已丢弃」
+					s.castAckReplay(c, ws, msg.CastID, msg.LastSeq)
 				default:
 					em, _ := json.Marshal(map[string]any{"type": "error", "code": "unknown_type",
 						"message": msg.Type})
