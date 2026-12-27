@@ -2,10 +2,12 @@
 # 接手复验：格式化/静态检查/编译 + REST 端点 + WS 自检
 # 用法（WSL 内或宿主 wsl -d Ubuntu -- bash 本文件）
 set -u
-D=/mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro
+# 仓库路径按脚本位置推导（PP_DIR 可覆盖）；GOCACHE/GOPATH 默认 $HOME 绝对路径
+# （WSL 旧机按坑 1 显式传 GOCACHE=/root/.cache/go-build GOPATH=/root/go）
+D=${PP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 cd "$D" || exit 1
-export GOCACHE=/root/.cache/go-build
-export GOPATH=/root/go
+export GOCACHE=${GOCACHE:-$HOME/.cache/go-build}
+export GOPATH=${GOPATH:-$HOME/go}
 
 echo "== gofmt =="
 go fmt ./... >/dev/null 2>&1; gofmt -l .

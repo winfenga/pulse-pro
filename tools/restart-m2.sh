@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # 用 M2 二进制重启三实例：mock :8420 / linux :8421 / mock+告警规则 :8422
 set -u
-D=/mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro
-export GOCACHE=/root/.cache/go-build GOPATH=/root/go
+# 仓库路径按脚本位置推导（PP_DIR 可覆盖）；GOCACHE/GOPATH 默认 $HOME 绝对路径（坑 1）
+D=${PP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
+export GOCACHE=${GOCACHE:-$HOME/.cache/go-build} GOPATH=${GOPATH:-$HOME/go}
 cd "$D" || exit 1
 go build -o /tmp/pulsed ./cmd/pulsed || exit 1
 pkill -x pulsed; pkill -x pulsed-m2; pkill -x pulsed-m2-linux

@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-27 11:45 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-27 20:30 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -47,6 +47,7 @@
 | **M12 cast 前端 + Windows 承接** | ✅ cast 帧入 state.casts（hello+cast_ack 补帧 + loadCasts REST 兜底）+ 编辑器 stream_panel/progress_panel（K.5 三档质量 + J.7 Flame Bar 联动）+ game-layout row5 种子；Windows ConPTY 承接定案 = 三可继承管 + StdInput/Output/Err（坑 37–41；E2 isatty=false 平台如实，E4=7 / E5=130 / E6 stdin / E7 上报通）；prompt-templates.md 随 deb/rpm/AppImage/MSI 附带 |
 | **M13 agent 快照层 v2** | ✅ `/api/v1/agent/snapshot`：scope（metrics/caps/casts/diagnostics/all + `:read` 后缀）/ fields 白名单 / sinceSeq / cursor+nextCursor（base64 `{"off":N}`）/ compact 信封 N8；agent_token 并列鉴权；每次调用进 audit.log；`-agent-token` + `pulsed agent snapshot/query/audit` CLI（自写参数扫描，坑 42）；验证 `tools/m13-verify.sh` 24/24 |
 | **M14 MCP + 审计面板** | ✅ `/api/v1/mcp` JSON-RPC 2.0：8 工具（get_snapshot/metrics/history/processes/alerts/casts/capabilities/explain）+ 3 resources（`pulse://nodes/<id>/snapshot`、capabilities、casts）+ resources/read + tools/call（L.3 explain 人话摘要）；`/api/v1/audit?limit=` 尾；编辑器 agent_audit_panel（5s 节流读 audit，game-layout row6 种子）；存证 `docs/shot-verify-m14-audit.png` |
+| **原生 Linux 机器复验** | ✅（2026-12-27 20:2x）第二台机器（§2.1：原生 Ubuntu 26.04.1、32 核、无免密 sudo）装 Go 1.26.12 + 免 root 解包 WebKit/GTK 头（坑 44）→ `make check` **EXIT=0**（gofmt 空/vet 干净/test ok/build → pulsed 8.3 MB）、`reverify` REST 全 200 + `WS_OK`、`m13-verify` **24/24**、`n20-verify` linux :8421 **1% 单核**（source=proc）；细节 §11 |
 
 ---
 
@@ -122,6 +123,16 @@
 坑 41：本 VM（Win11 26300）**属性列表不生效**：子进程 isatty=false（E2 平台如实）；`PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE=0x00020016` 核实正确（windows-rs 131094 / hcsshim / FingerTrap）
 坑 42：`flag.FlagSet.Parse` **不跳程序名**且**遇首个位置参数即停** → 「子命令在前、flag 在后」口径全落 default（pulsed agent CLI 三轮误判）→ 自写参数扫描（flag/位置参数任意序）；pwsh→wsl→`bash -lc` 引号链吃 `$?` 与换行（坑 20 再现）→ 复杂命令落 tools/*.sh 一次跑
 坑 43：服务端 writeJSON 为**紧凑 JSON**（`"status":"success"`）→ 存证 grep 模式别带空格；headless `--screenshot` 视口**从页顶起**，编辑器画布 `#sec-editor` 在页底 → 拍它要 window-size 高 6400（2600 裁掉）
+坑 44：**免 root 编 WebKitGTK 壳**（原生 Linux 机器无免密 sudo）：`apt-get download` 闭包内 34 个 `-dev` + `krb5-multidev` → `dpkg-deb -x` 到 `~/.local/pp-dev` → ① `.pc` 的 `prefix=/usr` 必须改成 **`$D/usr`**（解包根是 `$D/usr`；只写 `$D` 会让 includedir 指到 `$D/include` → `gtk/gtk.h: No such file`）；② `-dev` 的 `libfoo.so` 是**指向运行时包 `.so.0` 的相对软链**，解包后悬空 → ld「找不到 -lgtk-3」→ 按 soname relink 到 `/usr/lib/x86_64-linux-gnu`；③ `krb5*.pc` 软链到 `mit-krb5/`，该目录由 **`krb5-multidev`** 提供——包名不以 `-dev` 结尾，被 `-dev$` 过滤漏掉（libsoup-3.0 / webkit2gtk-4.1 因此解析失败）
+
+### 2.1 第二台机器（原生 Linux，2026-12-27 起）
+
+- 宿主：原生 **Ubuntu 26.04.1 LTS**（**非 WSL**），x86_64、32 核、30 GiB；工作区 `/home/winfenga/pulse-pro`（旧机 = `C:\Users\wfsyb\…` + WSL `/mnt/c/…`）
+- uid 1000，`sudo` **需交互口令**（无免密）→ apt 装不了系统包；Go 与头文件全走用户目录
+- Go **1.26.12** → `~/.local/go`（go.dev/dl 官方 tarball，sha256 `625e6b3f…` 核对通过；go.mod 要求 ≥1.26.0，旧机为 1.26.8）；用前 `export PATH="$HOME/.local/go/bin:$PATH"`
+- WebKitGTK/GTK3 **只有运行时库**（`libwebkit2gtk-4.1.so.0` / `libgtk-3.so.0`），无 `-dev`/`.pc` → 免 root 解包见坑 44；构建须 `export PKG_CONFIG_PATH="$HOME/.local/pp-dev/usr/lib/x86_64-linux-gnu/pkgconfig:$HOME/.local/pp-dev/usr/lib/pkgconfig:$HOME/.local/pp-dev/usr/share/pkgconfig"`
+- 其他：gcc 15.2、node v24.22.3、python3.14（无 pip）；**SRS 原件与 UTF-8 提取不在本机**（旧机工作区路径）→ 逐条核对只能依据 `docs/SRS-CHECK.md`
+- `tools/{reverify,restart-m2,m13-verify,n20-verify}.sh` 已改为**按脚本位置推导仓库路径**（`PP_DIR` 可覆盖）+ `GOCACHE/GOPATH` 默认 `$HOME`（坑 1 的 `/root/…` 仍可显式传）；`m13-verify` 的 `-data` 改 `${PP_DATA:-/tmp/pulse-data-m13}`
 
 ---
 
@@ -385,7 +396,19 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 ```
 浏览器：`http://localhost:8420/?token=demo1234`（归因堆叠 + 多维进程表）、`http://localhost:8422/?token=demo1234`（三级告警条演示）。
 浏览器：`http://localhost:8423/?token=hubtok`（汇总节点：多机总览 + 分享链接）；`http://localhost:8430/?token=m6tok&fx=cinematic`（会话卡 + FX 特效层）；`http://localhost:8431/?token=m6rp`（replay 实例）。
-下一大件是 M8（安装包/服务/托盘），见 §8。
+**原生 Linux 机器（2026-12-27 起，非 WSL；见 §2.1）：**
+```bash
+export PATH="$HOME/.local/go/bin:$PATH"
+export PKG_CONFIG_PATH="$HOME/.local/pp-dev/usr/lib/x86_64-linux-gnu/pkgconfig:$HOME/.local/pp-dev/usr/lib/pkgconfig:$HOME/.local/pp-dev/usr/share/pkgconfig"
+cd /home/winfenga/pulse-pro
+make check                    # fmt/vet/test/build（CLAUDE.md：打包前必跑）
+bash tools/restart-m2.sh      # :8420 mock / :8421 linux / :8422 告警规则
+bash tools/reverify.sh        # REST + 布局往返 + WS 自检
+bash tools/m13-verify.sh      # M13/M14 24 项
+bash tools/n20-verify.sh      # 开销（linux :8421）
+```
+仓库路径由脚本自推（`PP_DIR` 可覆盖），不用再写 `/mnt/c/…`；`m13-verify` 数据目录 `${PP_DATA:-/tmp/pulse-data-m13}`。
+**M1–M14 全 ✅（§8）**；下一步看 §6 遗留（N11 通知/钩子、N17 长尾域、权限不足态）与 §11。
 
 ---
 
@@ -428,3 +451,17 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 - **包往返**：deb（install→enabled+active→healthz→purge 净）/ rpm（同 + erase 净）/ AppImage（TOOL_OK + 解包 + :8461 healthz ok）/ MSI（install 0 + STATE 4 RUNNING + healthz + 防火墙 1 条 enabled；remove 0 + 1060 + 规则 0 + 目录 False）/ ZIP（根级四文件）。哈希见 docs/packaging.md §0。
 - **服务/托盘/卸载**：SCM 服务走 `x/sys/windows/svc` v0.51.0（26H2 raw syscall 被孤儿化教训）；`-tray` 实例 :8450 常驻；`uninstall.ps1 [-KeepData]` 实测跑通；LICENSE=GPLv3（N5 关闭）。
 - **已知残留（如实）**：服务 stop 22s（runMain ~21s，~12s 未归因）；winget/choco/scoop 清单为草案（release URL 待发布，hash/ProductCode 已填）；AUR PKGBUILD 未实测（WSL 无 pacman）；ARM64 未实测；MSI 探针日志 netsh/sc 中文输出为 GBK（探针文件按 UTF-8 读显乱码， cosmetic）。
+
+---
+
+## 11. 原生 Linux 机器复验（2026-12-27 20:2x）
+
+> 机器与工具链见 §2.1；本轮 = 装工具链 + 全量复跑，**无业务代码改动**（只改 4 个 tools 脚本的路径/缓存推导 + 本文件 + CLAUDE.md 入库）。
+
+- **工具链**：Go 1.26.12（`~/.local/go`，tarball sha256 `625e6b3f…` 核对）；WebKit/GTK 头免 root 解包到 `~/.local/pp-dev`（坑 44）；gcc 15.2 / node v24.22.3 / python3.14。
+- **`make check`**：**EXIT=0** —— `gofmt -l .` 空、`go vet ./...` 干净、`go test ./...`（`internal/model` ok，其余 no test files）、`go build` → `pulsed` 8,337,120 B（cgo WebKitGTK 链接通过；`webkit_web_view_run_javascript` deprecated 警告 = 上游 API 弃用，非 bug）。
+- **`tools/reverify.sh`**：gofmt/vet/`BUILD_OK`；REST **200×8**（healthz / metrics / processes / capabilities 5512 B / agent snapshot 7720 B / layouts / export CSV / game-layout 5025 B）；M2/M5 **200×4** + ingest POST 200；M6 sessions GET/replay/DEL **200×3**；布局 POST/GET/DEL **200**（GET 903 B）；linux :8421 capabilities **200**（11,861 B）；`WS_OK`（hello/singleKeys/unsubAck 全 true，26 键）。
+- **`tools/m13-verify.sh`**：**pass=24 fail=0**（v2 信封 / scope·fields·sinceSeq·cursor / audit tail / MCP tools·resources·read·call / `pulsed agent` CLI 6 项）。
+- **`tools/n20-verify.sh`**：linux :8421 `ebpf.sched_switch.per_s` source=**proc** ~19.9k count/s；5s 窗口 **1% 单核**（utime=8 stime=29）→ N20 修复（ctxt 差分替代 tracefs 常驻扫描）在原生 Linux 同样成立。
+- **实例开销**（8s 龄，`ps`）：mock :8420 RSS 44 MB / 0.2% CPU；linux :8421 RSS 80 MB / 4.4%（含启动瞬态）；:8422 三级告警 3 条齐（critical gpu.0.util / warn cpu.total.util / info memory.used.percent）。
+- **平台如实差异**：本机 `ebpf.tracepoints` = **unsupported**（WSL 曾 supported ~87k/s；tracefs 挂载/权限差异），`ebpf.syscall`/`ebpf.btf` supported；SRS 原件与提取不在本机 → 逐条核对依据 `docs/SRS-CHECK.md`。

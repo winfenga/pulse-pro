@@ -1,0 +1,5 @@
+- 动手前先读 `HANDOVER.kb`（状态、坑、复跑命令、遗留）。
+- 打包前先跑 `make check`（fmt/vet/test/build），构建用 `VERSION=x.y.z make build` 或 docker build。
+- 构建单二进制 `./cmd/pulsed`，版本号经 `-ldflags -X main.version` 注入。
+- `web/layouts/*.json` 默认布局的锁定字段保持与 SRS 样例逐字一致（G.4）。
+- 状态记录如实登记，不造假。

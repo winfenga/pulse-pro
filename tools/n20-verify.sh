@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # N20 验证：重建 + 重启 :8421 linux + ctxt 差分样本 + 5s CPU 实测
 set -u
-D=/mnt/c/Users/wfsyb/Documents/deepseek-harness/default-workspace/pulse-pro
+D=${PP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 cd "$D" || exit 1
-export GOCACHE=/root/.cache/go-build GOPATH=/root/go
+export GOCACHE=${GOCACHE:-$HOME/.cache/go-build} GOPATH=${GOPATH:-$HOME/go}
 echo "== fmt/vet/build =="
 gofmt -l internal/provider/linux.go
 go vet ./internal/provider/ && echo VET_OK

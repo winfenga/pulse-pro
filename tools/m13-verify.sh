@@ -3,7 +3,7 @@
 # 用法：bash tools/m13-verify.sh
 set -u
 cd "$(dirname "$0")/.."
-export GOCACHE=/root/.cache/go-build GOPATH=/root/go
+export GOCACHE=${GOCACHE:-$HOME/.cache/go-build} GOPATH=${GOPATH:-$HOME/go}
 
 echo "== build =="
 go build -o /tmp/pulsed ./cmd/pulsed || exit 1
@@ -12,7 +12,7 @@ echo "== restart :8420 =="
 pkill -x pulsed || true
 sleep 0.5
 nohup /tmp/pulsed -addr 0.0.0.0:8420 -provider mock -token demo1234 \
-  -data /root/pulse-data12 -agent-token agenttok123 >/tmp/pulsed-m13.log 2>&1 &
+  -data "${PP_DATA:-/tmp/pulse-data-m13}" -agent-token agenttok123 >/tmp/pulsed-m13.log 2>&1 &
 sleep 2
 
 B=http://127.0.0.1:8420
