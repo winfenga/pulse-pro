@@ -2,7 +2,7 @@
 
 > 用途：任何人（或任何 agent）接手本项目时，**先读这份**。
 > 约定：每节带「状态」；引用都写全路径；编译过程完整可复跑。
-> 最后更新：2026-12-25 11:55 (+08:00) · 维护人：lead（DSH agent）
+> 最后更新：2026-12-27 11:45 (+08:00) · 维护人：lead（DSH agent）
 
 ---
 
@@ -43,6 +43,10 @@
 | **接手复验 6 + N20** | ✅（2026-12-25 11:2x–11:5x）reverify 全绿（gofmt/vet/build/test + REST 200×12 + 布局往返 + `WS_OK` 26 键）；**N20**：linux :8421 总 CPU 161%（tracefs 计数 goroutine 常驻扫描，N2 只量了 tick 口径）→ **已修**：`/proc/stat` ctxt 差分替代 trace_pipe 扫描（source=proc），总 CPU **161%→1%**，同刻值与 tracefs/vmstat 一致 → §6.18 |
 | **M9 embed + B.7 + Flame Bar** | ✅（2026-12-25）后端：embed 探测 H.6（allowlist/sandbox/降级链 webview→snapshot/official）+ snapshot/image + control（admin+confirm+audit+control_ack）+ set_interval 自适应基线 + export prometheus/pdf + WS capabilities/control_ack/error 帧 + layout v2 normalize；前端：组件库 14 类 + embed 五类渲染/探测按钮 + B.7 三页（单机四分区含 Fan RPM 右轴/进程下钻树+贡献+合成日志/多机卡片网格+侧滑 384px）+ N18 Sparkline·全局搜索·骨架屏 + N13 虚拟滚动 + N14 ARIA·高对比 + N10 双轴·单位偏好·repeat + N19 <24fps 降级 + Flame Bar FX-18~26（CSS 8 预设 + FX-26 燃烧帽 + J.5/J.7 三层解析）+ N3 flair 回写；存证 `docs/shot-m9-*.png` + `tools/m9-{verify,fe,shot2,zoom,probe,dom}.sh`；SRS-CHECK §1.4/1.8/2/3 同步 |
 | **M10 本地壳多视图** | ✅（2026-12-25）`pulsed -shell`：Windows WebView2 纯 syscall（embed loader + 手写 vtable + LockOSThread/STA/DPI v2）/ Linux WebKitGTK cgo（g_idle_add marshaling）/ 引擎缺失 H.6 降级；四工作区模板（监控墙/值班墙/家庭实验室/大屏 = layout+theme+fx+大屏深链）+ 菜单切换；postMessage 双向（shell.hello/status/ack/vis + fps 护栏 + 最小化护栏）；**Linux/WSLg 全绿**（hello/status/ack + 护栏标题存证）；Windows 原生窗口/菜单/env/ctl/core/Navigate/post→web 排队全通，webview 渲染本 VM 引擎级挂起如实记录（坑 34）；`docs/m10.md` + 坑 31–36 |
+| **M11 cast 客户端** | ✅（2026-12-26/27）`cmd/pulsecast` 单二进制（pulse-run/tee/sink）：openpty + Windows ConPTY 承接 + 有界队列 + 丢弃策略 + 脱敏 + cast.toml；`internal/casts` 存储/REST/WS（cast_hello/chunk/progress/end/ack/gap）；pulsed top/why（K.2–K.7 / 2.8）；验收 `tools/m12-{casts.py,cast-live.sh,win.ps1}` + 存证 `docs/shot-verify-m12-cast-*.png` |
+| **M12 cast 前端 + Windows 承接** | ✅ cast 帧入 state.casts（hello+cast_ack 补帧 + loadCasts REST 兜底）+ 编辑器 stream_panel/progress_panel（K.5 三档质量 + J.7 Flame Bar 联动）+ game-layout row5 种子；Windows ConPTY 承接定案 = 三可继承管 + StdInput/Output/Err（坑 37–41；E2 isatty=false 平台如实，E4=7 / E5=130 / E6 stdin / E7 上报通）；prompt-templates.md 随 deb/rpm/AppImage/MSI 附带 |
+| **M13 agent 快照层 v2** | ✅ `/api/v1/agent/snapshot`：scope（metrics/caps/casts/diagnostics/all + `:read` 后缀）/ fields 白名单 / sinceSeq / cursor+nextCursor（base64 `{"off":N}`）/ compact 信封 N8；agent_token 并列鉴权；每次调用进 audit.log；`-agent-token` + `pulsed agent snapshot/query/audit` CLI（自写参数扫描，坑 42）；验证 `tools/m13-verify.sh` 24/24 |
+| **M14 MCP + 审计面板** | ✅ `/api/v1/mcp` JSON-RPC 2.0：8 工具（get_snapshot/metrics/history/processes/alerts/casts/capabilities/explain）+ 3 resources（`pulse://nodes/<id>/snapshot`、capabilities、casts）+ resources/read + tools/call（L.3 explain 人话摘要）；`/api/v1/audit?limit=` 尾；编辑器 agent_audit_panel（5s 节流读 audit，game-layout row6 种子）；存证 `docs/shot-verify-m14-audit.png` |
 
 ---
 
@@ -111,6 +115,13 @@
 坑 34：msedgewebview2 **browser 进程 spawn 延迟 15s–5min 不定**（VM）；ready 前 Navigate=0 排队、controller 调用回 `ERROR_INVALID_STATE 0x8007139F`、webview 空白、web→shell=0；本 VM 进一步引擎级挂起：`OpenDevToolsWindow[51] hr=0` 不弹窗、NavigationCompleted/ProcessFailed/web→shell 全静默、browser CPU 静止。判别靠探针（`PULSE_WV2_PROBE=1`）+ 等 browser 进程，**别误判壳槽位 bug**（槽位以 `tools/webview2/WebView2.h` 核实，`tools/m10-vt3.py` 复抽）
 坑 35：`tools/m10-build.sh` 的 windows exe 输出在**仓库根** `pulsed-m10.exe`（`/tmp/pulsed-m10.exe` 是旧拷贝 → 三轮「修复无效」误判）；WSL `/tmp` tmpfs 3.4G 会被 `pulse-data2` 等旧数据打满 → link "no space left on device"，先清
 坑 36：PrintWindow(2) 对 WebView2 窗：**标题栏/菜单可拍、客户区空白**（composited 子窗）→ Windows 侧证据以日志 + 标题栏为准；WSLg 壳窗标题含 `(Ubuntu)`、原生窗不含，EnumWindows 以此区分
+坑 37：`CreatePseudoConsole` 对 inR/outW **持有所有权**（内部自关）→ Go 侧提前 CloseHandle → 首读 broken pipe
+坑 38：`PeekNamedPipe` 第 5 参才是 lpnBytesAvailable（曾写反 → 整条 ConPTY 路线误判无效）
+坑 39：传子进程的管须 **inheritable**（SecurityAttributes.bInheritHandle=1），否则子进程 std 句柄无效
+坑 40：`CREATE_NO_WINDOW` 抢 std 句柄/伪控制台（探针 I2 False vs I2b True）→ Windows 承接别带它
+坑 41：本 VM（Win11 26300）**属性列表不生效**：子进程 isatty=false（E2 平台如实）；`PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE=0x00020016` 核实正确（windows-rs 131094 / hcsshim / FingerTrap）
+坑 42：`flag.FlagSet.Parse` **不跳程序名**且**遇首个位置参数即停** → 「子命令在前、flag 在后」口径全落 default（pulsed agent CLI 三轮误判）→ 自写参数扫描（flag/位置参数任意序）；pwsh→wsl→`bash -lc` 引号链吃 `$?` 与换行（坑 20 再现）→ 复杂命令落 tools/*.sh 一次跑
+坑 43：服务端 writeJSON 为**紧凑 JSON**（`"status":"success"`）→ 存证 grep 模式别带空格；headless `--screenshot` 视口**从页顶起**，编辑器画布 `#sec-editor` 在页底 → 拍它要 window-size 高 6400（2600 裁掉）
 
 ---
 
@@ -339,6 +350,8 @@ curl -s -X POST 'http://127.0.0.1:8423/api/v1/ingest?token=hubtok' -H 'Content-T
 17. **SRS 核对遗留（2026-12-24）**：见 `docs/SRS-CHECK.md` §2 N2–N19 + §3 归属 —— **M8**：开销专项（N2：linux ~95%/win 9.5% CPU、内存超标）/LICENSE+卸载（N5）/安装包·服务·托盘·分发（deb·rpm·AppImage·AUR、MSI·winget·Chocolatey·Scoop·便携 ZIP）；**M9**：embed 14 类 + B.7 页面（N9）+ repeat/双轴/单位偏好（N10）+ ARIA/高对比（N14）+ flair 回写（N3）+ WS 帧（N7）+ 拓扑悬停（N12）+ 虚拟滚动（N13）+ Sparkline/搜索（N18）+ F.4 降级（N19）+ Prometheus/PDF（N11）+ Flame Bar FX-18~26（附录 J）；**M11/M12**：cast + pulse top/why；**M13/M14**：agent 全套（N8、MCP、agent_token、审计、diagnostics）
 18. ~~开销复测遗留（2026-12-25，N20）~~ ✅ **已修**：`/proc/stat` `ctxt` 差分替代 trace_pipe 扫描（`cpuStat()` 顺带解析，Collect 差分，source=proc）；总 CPU 161%→1%，同刻值与 tracefs/vmstat 一致（128.7k/120.3k/118k）；`tools/n20-*.sh` 验证
 19. **M10 遗留**：① Windows webview **渲染本 VM 引擎级挂起**（DevTools 不弹/事件静默，坑 34）——壳链路与槽位已全核实，有 GPU/真机再验渲染；② Windows `WM_SYSCOMMAND`→`shell.vis` 日志未复现（`WM_SIZE` 路径实测触发）；③ Edge fallback 实例 ws 横幅「WebSocket 断连(64 次)」= web 侧 F.x 问题（非壳）；④ `--disable-gpu` options 分叉（`PULSE_WV2_GPU=on`）= Wails #5732 口径实验，非渲染修复
+20. **M12 Windows 承接遗留**：① ConPTY 属性列表本 VM 不生效（坑 41）→ isatty=false 平台如实，三可继承管路线定案（E4 退出码 7 / E5 Ctrl+C=130 / E6 stdin / E7 cast 上报通）；② cast 独立实例 :8460 token m11tok；验收 `tools/m12-win.ps1`（E1–E8）+ `tools/conpty-probe.go` 探针
+21. **M13/M14 遗留**：① MCP resources/read 仅 3 URI（`pulse://nodes/<id>/snapshot`、capabilities、casts）；② agent_audit_panel 的 limit 读组件 JSON `auditLimit`（默认 30），属性面板无独立字段；③ CLI 自写参数扫描（坑 42），未知 flag 容错回位置参数；④ 存证视口口径见坑 43
 
 ---
 
@@ -389,8 +402,8 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 | M7 | WindowsProvider（PDH/ETW/WMI/D3DKMT/LHM） | ✅（§5-M7；ETW attach 类与 D3DKMT perf 如实遗留 §6.16） |
 | M8 | 安装包/服务/托盘 | ✅（N4：deb/rpm/AppImage 往返 + AUR 草案；MSI/便携 ZIP 往返；winget/choco/scoop 清单草案；systemd + SCM 服务；-tray；GPLv3 LICENSE；uninstall.ps1；开销终测见 §10 与 docs/packaging.md） |
 | M9/M10 | 14 类组件 + embed 探测降级 + 本地壳多视图 | ✅ M9（embed 14 类 + 探测降级 + B.7 三页 + N3/N7/N10/N12/N13/N14/N18/N19 + Flame Bar J + flair 回写）；M10 ✅（`-shell` 双平台壳 + 四模板 + postMessage 双向 + 护栏；Linux 全绿、Windows 渲染引擎挂起如实，`docs/m10.md`） |
-| M11/M12 | pulse-run/pulse-tee + cast 协议与面板 | ⬜ |
-| M13/M14 | Agent 快照层 ✅ 骨架 + MCP 工具集 | 🔶 骨架 |
+| M11/M12 | pulse-run/pulse-tee + cast 协议与面板 | ✅（M11 单二进制 + casts 存储/WS + top/why；M12 前端 stream/progress 两组件 + Windows ConPTY 承接定案；存证 shot-verify-m12-cast-* + m12-win E1–E8） |
+| M13/M14 | Agent 快照层 ✅ 骨架 + MCP 工具集 | ✅（M13 v2 信封 scope/fields/sinceSeq/cursor/agent_token/audit + `pulsed agent` CLI；M14 MCP 8 工具/3 resources + audit 尾 + 编辑器 agent_audit_panel；`tools/m13-verify.sh` 24/24） |
 
 ---
 
@@ -403,6 +416,7 @@ wsl -d Ubuntu -- bash "$P/tools/m6-keep-check.sh"   # 会话保留期验证
 - 2026-12-25：M8 N4 提交 `25b0b2f`（packaging/* + tools/pkb-* + pkgicon + uninstall.ps1 + docs/packaging.md + .gitignore 增补 + 本文件/SRS-CHECK 更新）
 - 2026-12-25：M9 后端 `d0fb7f2`/`395e803`（m9.go + server 路由/WS 帧 + model EmbedInfo + main interval 基线 + Sessions.List 字节扫）；M9 前端本轮提交（web/{index.html,app.js,editor.js,style.css} + docs/shot-m9-* + tools/m9-* + SRS-CHECK/HANDOVER）
 - 2026-12-25：M9 前端 `35cece8`；**M10** `a12029c`（后端壳 + embed loader + tools/m10-* + tools/webview2 SDK 头）/ `a7b9ecd`（前端 shellChannel + 模板布局）/ `ba9ed05`（验证+文档：docs/m10.md + 截图 + HANDOVER/SRS-CHECK/README）
+- 2026-12-27：**M12 Windows 承接** `e74fcdb` / **M12 前端** `682edda` / **M13+M14** `5aebe3e`（internal/server/agent.go + cmd/pulsed/agent.go CLI + mcp/audit 路由 + agent_audit_panel + tools/m13-verify.sh 24/24 + 存证 shot-verify-m14-audit）
 
 ---
 
