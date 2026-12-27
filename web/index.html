@@ -43,15 +43,13 @@
   <div class="topbar-right">
     <span class="live"><span class="live-dot" id="live-dot"></span><span id="live-label">LIVE</span></span>
     <span id="last-update" class="last-update">—</span>
+    <span id="conn-banner" class="conn-banner" hidden><span class="icon">⚠</span> WS 断连·重连 <span id="reconnect-count">0</span> 次</span>
     <span id="token-box" class="token-box" hidden>
       <input id="token-input" type="text" placeholder="Token">
       <button id="token-go" class="btn btn-primary">连接</button>
     </span>
   </div>
 </header>
-<div id="conn-banner" class="conn-banner" hidden>
-  <span class="icon">⚠</span> WebSocket 断连，正在重连…（<span id="reconnect-count">0</span> 次）
-</div>
 
 <div class="shell">
   <nav class="sidebar" id="sidebar">

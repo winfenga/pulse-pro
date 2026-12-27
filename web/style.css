@@ -101,12 +101,13 @@ body {
 }
 .token-box input:focus { outline: 2px solid var(--brand); outline-offset: 2px; }
 
-/* ── 断连横幅（4.8）：入流 sticky 贴 topbar 下方，不遮内容；z19 < topbar z20 ── */
+/* ── 断连横幅（4.8）：顶栏内小 chip，不占内容区；[hidden] 须压过 class 的 display ── */
 .conn-banner {
-  position: sticky; top: 64px; left: 0; right: 0; z-index: 19;
-  background: var(--status-danger); color: #fff; font-size: 12px; font-weight: 500;
-  padding: 2px var(--space-6); display: flex; gap: var(--space-2); align-items: center;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  background: var(--status-danger); color: #fff; font-size: 11px; font-weight: 500;
+  padding: 2px 8px; border-radius: var(--radius-tag); font-family: var(--font-mono);
 }
+.conn-banner[hidden] { display: none; }
 .conn-banner .icon { font-weight: 700; }
 
 /* ── 骨架：侧栏 256px + 主区 max 1600px（B.2） ── */
