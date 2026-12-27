@@ -1,0 +1,1 @@
+False|System.IO.TextWriter+SyncTextWriter

@@ -203,6 +203,13 @@ func runMode(args []string) {
 	}()
 
 	code := h.Wait()
+	// 泵排空（Windows ConPTY 冲刷竞态：子进程先退，conhost 输出可能未落管）≤2s
+	if h.PumpsDone != nil {
+		select {
+		case <-h.PumpsDone:
+		case <-time.After(2 * time.Second):
+		}
+	}
 	close(done) // 关写端 → sender 冲剩余帧（K.4 coproc 教训：tee 收 EOF）
 	<-sndDone
 	if !o.noCast {

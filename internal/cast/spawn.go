@@ -34,7 +34,8 @@ type ChildHandle struct {
 	Wait       func() int
 	Signal     func(sig os.Signal)
 	KillGroup  func()
-	CloseInput func() // 命令退出时关写端，让 tee/投影收 EOF（K.4 coproc 教训）
+	CloseInput func()        // 命令退出时关写端，让 tee/投影收 EOF（K.4 coproc 教训）
+	PumpsDone  chan struct{} // 输出泵退出信号（ConPTY 冲刷竞态：Wait 先返回，泵可能仍在写）
 }
 
 // Spawn 平台分派。

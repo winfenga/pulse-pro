@@ -76,6 +76,7 @@ func spawnPlatform(o *SpawnOpts) (*ChildHandle, error) {
 	pid := cmd.Process.Pid
 
 	done := make(chan struct{})
+	pumpsDone := make(chan struct{})
 	var ps *os.ProcessState
 	go func() {
 		_ = cmd.Wait()
@@ -100,6 +101,7 @@ func spawnPlatform(o *SpawnOpts) (*ChildHandle, error) {
 			}
 		}
 		master.Close()
+		close(pumpsDone)
 	}()
 	// stderr 泵：errR → 原 stderr + ring('e')
 	go func() {
@@ -121,7 +123,7 @@ func spawnPlatform(o *SpawnOpts) (*ChildHandle, error) {
 		errR.Close()
 	}()
 
-	h := &ChildHandle{Pid: pid}
+	h := &ChildHandle{Pid: pid, PumpsDone: pumpsDone}
 	h.Wait = func() int {
 		<-done
 		return exitCodeOf(ps)

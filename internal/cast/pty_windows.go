@@ -1,63 +1,36 @@
 //go:build windows
 
-// pty_windows.go：Windows ConPTY（K.7 / S1 console injection spike）。
-// CreatePseudoConsole 持有会话：hIn = 输入管（wrapper 写用户输入 → 子进程），
-// hOut = 输出管（子进程输出 → wrapper 读 → 写回真实控制台 + 入队 ring）。
-// 明确不用 AttachConsole 作主路线（attach 宿主在目标窗口关闭/Ctrl+C 时连带终止）；
-// AttachConsole 仅用于 Ctrl+C 事件转发（瞬时 attach 子进程控制台 → 转发 → 还原）。
-// 子进程创建：CreateProcess + PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE 属性列表（STARTUPINFOEX）。
-// Unicode：控制台路径走 ReadConsoleW/WriteConsoleW（CHarSet.Unicode 口径，中文/emoji 不乱码）。
+// pty_windows.go：Windows 子进程承接（K.7 / S1 console injection spike）。
+//
+// 路线史（M12 验收 E 实测定案，坑 37-41）：
+//   - 首选 ConPTY（CreatePseudoConsole + PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE=0x00020016）：
+//     本 VM（Win11 26300）上属性列表不生效（子进程 isatty=false、输出管零字节，
+//     tools/conpty-probe.go 路线 A/D/G 全 NO_DATA 而 MARKER 落父 stdout），
+//     真机行为待验；常量与布局按 windows-rs/hcsshim 核实无误。
+//   - 定案路线：**可继承管 + STARTUPINFOEX hStd***（坑 39/40：管须 inheritable；
+//     CREATE_NO_WINDOW 会抢 std 句柄——探针 I2 False vs I2b True）。
+//     代价：子进程 stdout 为管道 → isatty=false（tqdm 等关进度条），Win 平台如实记录。
+//   - stdin/stdout/stderr 三管独立（stderr 不并入 stdout，K.3）；退出码/信号透传同 Linux 口径。
 package cast
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
-	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
 
-const (
-	stillActive       = 259
-	memCommit         = 0x00001000
-	memReserve        = 0x00002000
-	pageReadWrite     = 0x00000004
-	ctrlCEvent        = 0
-	ctrlBreakEvent    = 1
-	ctrlCloseEvent    = 2
-	ctrlLogoffEvent   = 5
-	ctrlShutdownEvent = 6
-	attachParentProc  = ^uintptr(0) // ATTACH_PARENT_PROCESS = (DWORD)-1
-)
-
-// STARTUPINFOEX（winbase.h）：StartupInfo(104) + Unused1(8) + AttributeList(8) + Unused2(8) = 128。
-type startupInfoEX struct {
-	si   windows.StartupInfo // @0  104B
-	_    uint64              // @104 Unused1
-	attr unsafe.Pointer      // @112 PPROC_ATTRIBUTE_LIST
-	_    uint64              // @120 Unused2
-}
-
-// PROC_THREAD_ATTRIBUTE_LIST：Size(SIZE_T) + header{Attribute,Size,Value}。
-type attrList struct {
-	size uint64 // @0
-	hdr  struct {
-		attribute uint32  // @8
-		size      uint32  // @12
-		value     uintptr // @16
-	}
-}
+func dbgOn() bool { return os.Getenv("PULSE_CAST_DEBUG") == "1" }
 
 var (
 	modk32             = windows.NewLazySystemDLL("kernel32.dll")
 	procSetCtrlHandler = modk32.NewProc("SetConsoleCtrlHandler")
-	procAttachConsole  = modk32.NewProc("AttachConsole")
-	procFreeConsole    = modk32.NewProc("FreeConsole")
 )
 
 var gCtrl struct {
@@ -82,51 +55,27 @@ func onCtrlEvent(t uint32) {
 		return
 	}
 	switch t {
-	case ctrlCEvent, ctrlBreakEvent:
-		// 转发 CTRL_C_EVENT 到子进程（子进程挂在 pseudo console 上）
-		procAttachConsole.Call(uintptr(pid))
-		windows.GenerateConsoleCtrlEvent(t, 0)
-		procFreeConsole.Call()
-		procAttachConsole.Call(attachParentProc)
-		// 兜底：2s 未退 → TerminateProcess(130)，不遗留孤儿（K.3）
+	case 0, 1: // CTRL_C_EVENT / CTRL_BREAK_EVENT：管道路线无控制台可 attach → 直接 TerminateProcess(130)
 		go func() {
 			time.Sleep(2 * time.Second)
 			var code uint32
 			windows.GetExitCodeProcess(gCtrl.proc, &code)
-			if code == stillActive {
+			if code == 259 {
 				windows.TerminateProcess(gCtrl.proc, 130)
 			}
 		}()
-	case ctrlCloseEvent, ctrlLogoffEvent, ctrlShutdownEvent:
-		procAttachConsole.Call(uintptr(pid))
-		windows.GenerateConsoleCtrlEvent(ctrlCloseEvent, 0)
-		procFreeConsole.Call()
-		procAttachConsole.Call(attachParentProc)
+		windows.TerminateProcess(gCtrl.proc, 130)
 	}
 }
 
-func consoleSize() windows.Coord {
-	h, _ := windows.GetStdHandle(windows.STD_OUTPUT_HANDLE)
-	if h != 0 && h != windows.InvalidHandle {
-		var csbi windows.ConsoleScreenBufferInfo
-		if windows.GetConsoleScreenBufferInfo(h, &csbi) == nil {
-			w := int(csbi.Size.X)
-			hh := int(csbi.Size.Y)
-			if w > 0 && hh > 0 {
-				return windows.Coord{X: int16(w), Y: int16(hh)}
-			}
-		}
-	}
-	return windows.Coord{X: 120, Y: 30}
-}
-
-func envBlock() *uint16 {
-	s := strings.Join(os.Environ(), "\x00") + "\x00"
-	u, _ := syscall.UTF16FromString(s)
-	if len(u) == 0 {
-		return nil
-	}
-	return &u[0]
+// inheritPipe 可继承管（坑 39）
+func inheritPipe() (windows.Handle, windows.Handle) {
+	var sa windows.SecurityAttributes
+	sa.Length = uint32(unsafe.Sizeof(sa))
+	sa.InheritHandle = 1
+	var r, w windows.Handle
+	windows.CreatePipe(&r, &w, &sa, 0)
+	return r, w
 }
 
 func cmdlinePtr(args []string) *uint16 {
@@ -154,48 +103,45 @@ func cmdlinePtr(args []string) *uint16 {
 	return &u[0]
 }
 
+func envBlock() *uint16 {
+	s := strings.Join(os.Environ(), "\x00") + "\x00"
+	u, _ := syscall.UTF16FromString(s)
+	if len(u) == 0 {
+		return nil
+	}
+	return &u[0]
+}
+
 func spawnPlatform(o *SpawnOpts) (*ChildHandle, error) {
-	var inR, inW, outR, outW windows.Handle
-	windows.CreatePipe(&inR, &inW, nil, 0)
-	windows.CreatePipe(&outR, &outW, nil, 0)
+	tSpawn := time.Now()
+	inR, inW := inheritPipe()   // 子进程 stdin 读端 / wrapper 写端
+	outR, outW := inheritPipe() // wrapper 读端 / 子进程 stdout 写端
+	errR, errW := inheritPipe() // wrapper 读端 / 子进程 stderr 写端
 
-	var hpc windows.Handle
-	if err := windows.CreatePseudoConsole(consoleSize(), inR, outW, 0, &hpc); err != nil {
-		return nil, err
-	}
-	// 属性列表（VirtualAlloc；PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE）
-	listAddr, err := windows.VirtualAlloc(0, 64, memCommit|memReserve, pageReadWrite)
-	if err != nil {
-		windows.ClosePseudoConsole(hpc)
-		return nil, err
-	}
-	al := (*attrList)(unsafe.Pointer(listAddr))
-	al.size = 8 + 16
-	al.hdr.attribute = windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE
-	al.hdr.size = 8
-	al.hdr.value = uintptr(hpc)
-
-	siex := &startupInfoEX{}
-	siex.si.Cb = uint32(unsafe.Sizeof(*siex)) // 128 → CreateProcess 读 AttributeList
-	siex.attr = unsafe.Pointer(al)
+	si := &windows.StartupInfo{}
+	si.Cb = uint32(unsafe.Sizeof(*si)) // 104；坑 40：不用 EX/cb=128 配 attr
+	si.StdInput = inR
+	si.StdOutput = outW
+	si.StdErr = errW
 
 	pi := &windows.ProcessInformation{}
-	ce := windows.CreateProcess(nil, cmdlinePtr(o.Args), nil, nil, false,
-		windows.CREATE_UNICODE_ENVIRONMENT|windows.CREATE_NO_WINDOW,
-		envBlock(), nil, &siex.si, pi)
+	// 坑 40：CREATE_NO_WINDOW 会抢 std 句柄 → 不带
+	ce := windows.CreateProcess(nil, cmdlinePtr(o.Args), nil, nil, true,
+		windows.CREATE_UNICODE_ENVIRONMENT, envBlock(), nil, si, pi)
 	if ce != nil {
-		windows.VirtualFree(listAddr, 0, 0x8000)
-		windows.ClosePseudoConsole(hpc)
 		return nil, ce
+	}
+	if dbgOn() {
+		fmt.Fprintf(os.Stderr, "[cast-dbg] t=%v CreateProcess pid=%d inR=%#x outW=%#x errW=%#x\n",
+			time.Since(tSpawn), pi.ProcessId, uint64(inR), uint64(outW), uint64(errW))
 	}
 	atomic.StoreUint32(&gCtrl.pid, pi.ProcessId)
 	gCtrl.proc = pi.Process
 	procSetCtrlHandler.Call(uintptr(ctrlCB), 1)
 
-	inRW := os.NewFile(uintptr(inW), "cast-conpty-in")
-	outRF := os.NewFile(uintptr(outR), "cast-conpty-out")
+	inRW := os.NewFile(uintptr(inW), "cast-pipe-in")
 	windows.CloseHandle(inR)
-	windows.CloseHandle(outW)
+	pumpsDone := make(chan struct{})
 
 	done := make(chan struct{})
 	var exitCode int
@@ -203,86 +149,70 @@ func spawnPlatform(o *SpawnOpts) (*ChildHandle, error) {
 		var code uint32
 		for {
 			windows.GetExitCodeProcess(pi.Process, &code)
-			if code != stillActive {
+			if code != 259 {
 				exitCode = int(code)
 				break
 			}
 			time.Sleep(30 * time.Millisecond)
 		}
-		windows.ClosePseudoConsole(hpc)
 		atomic.StoreUint32(&gCtrl.closed, 1)
 		close(done)
 	}()
 
-	// stdin 泵：原 stdin（控制台 ReadConsoleW / 管道直读）→ ConPTY 输入管
+	// stdin 泵：原 stdin → 子进程 stdin 管
 	go func() {
-		hIn, _ := windows.GetStdHandle(windows.STD_INPUT_HANDLE)
-		if hIn != 0 && hIn != windows.InvalidHandle {
-			var mode uint32
-			if windows.GetConsoleMode(hIn, &mode) == nil {
-				buf := make([]uint16, 4096)
-				for {
-					var n uint32
-					if windows.ReadConsole(hIn, &buf[0], uint32(len(buf)), &n, nil) != nil {
-						break
-					}
-					if n > 0 {
-						inRW.Write([]byte(string(utf16.Decode(buf[:n]))))
-					}
-				}
-				inRW.Close()
-				return
-			}
-		}
 		if o.Stdin != nil {
 			io.Copy(inRW, o.Stdin)
 		}
-		inRW.Close() // 关写端 → ConPTY 输入 EOF（K.4 coproc 教训）
+		inRW.Close() // 关写端 → 子进程 stdin EOF（K.4 coproc 教训）
 	}()
 
-	// stdout 泵：ConPTY 输出管 → 写回真实控制台（WriteConsoleW）+ ring('o')
+	// stdout 泵：子进程 stdout 管 → 写回原目标 + ring('o')
 	go func() {
-		hOut, _ := windows.GetStdHandle(windows.STD_OUTPUT_HANDLE)
-		realConsole := hOut != 0 && hOut != windows.InvalidHandle
-		if realConsole {
-			var m uint32
-			realConsole = windows.GetConsoleMode(hOut, &m) == nil
-		}
-		buf := make([]byte, 8192)
-		for {
-			n, e := outRF.Read(buf)
-			if n > 0 {
-				if realConsole {
-					u := utf16.Encode([]rune(string(buf[:n])))
-					var w uint32
-					windows.WriteConsole(hOut, &u[0], uint32(len(u)), &w, nil)
-				} else if o.Stdout != nil {
-					o.Stdout.Write(buf[:n])
-				}
-				if o.Ring != nil {
-					o.Ring.TryEnqueue('o', string(buf[:n]))
-				}
-			}
-			if e != nil {
-				break
-			}
-		}
-		outRF.Close()
+		rf := os.NewFile(uintptr(outR), "cast-pipe-out")
+		io.Copy(io.MultiWriter(writeTo(o.Stdout), ringSink(o.Ring, 'o')), rf)
+		rf.Close()
+	}()
+	// stderr 泵：独立通道（K.3，不并入 stdout）
+	go func() {
+		rf := os.NewFile(uintptr(errR), "cast-pipe-err")
+		io.Copy(io.MultiWriter(writeTo(o.Stderr), ringSink(o.Ring, 'e')), rf)
+		rf.Close()
+	}()
+	go func() {
+		<-done
+		// 冲刷宽限后收尾（管道路线泵随 EOF 自退，PumpsDone 仅为契约一致）
+		pumpsDone <- struct{}{}
 	}()
 
-	h := &ChildHandle{Pid: int(pi.ProcessId)}
+	h := &ChildHandle{Pid: int(pi.ProcessId), PumpsDone: pumpsDone}
 	h.Wait = func() int { <-done; return exitCode }
-	h.Signal = func(sig os.Signal) {
-		if sig == os.Interrupt {
-			procAttachConsole.Call(uintptr(pi.ProcessId))
-			windows.GenerateConsoleCtrlEvent(ctrlCEvent, 0)
-			procFreeConsole.Call()
-			procAttachConsole.Call(attachParentProc)
-		} else {
-			windows.TerminateProcess(pi.Process, 130)
-		}
-	}
+	h.Signal = func(sig os.Signal) { windows.TerminateProcess(pi.Process, 130) }
 	h.KillGroup = func() { windows.TerminateProcess(pi.Process, 130) }
 	h.CloseInput = func() { inRW.Close() }
 	return h, nil
+}
+
+func writeTo(f *os.File) io.Writer {
+	if f == nil {
+		return io.Discard
+	}
+	return f
+}
+
+func ringSink(r *Ring, ch byte) io.Writer {
+	if r == nil {
+		return io.Discard
+	}
+	return ringWriter{r: r, ch: ch}
+}
+
+type ringWriter struct {
+	r  *Ring
+	ch byte
+}
+
+func (w ringWriter) Write(p []byte) (int, error) {
+	w.r.TryEnqueue(w.ch, string(p))
+	return len(p), nil
 }
