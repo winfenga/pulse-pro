@@ -13,6 +13,9 @@ A=packaging/appimage/AppDir
 rm -rf "$A"; mkdir -p "$A/usr/bin" "$A/usr/share/applications"
 cp pulsed "$A/usr/bin/pulsed"
 cp packaging/appimage/pulse-pro.desktop "$A/usr/share/applications/"
+# M12：提示词模板随包附带
+mkdir -p "$A/usr/share/pulse"
+cp docs/prompt-templates.md "$A/usr/share/pulse/prompt-templates.md"
 # appimagetool 要求 desktop 在 AppDir 根（Icon 缺失仅警告）。
 cp packaging/appimage/pulse-pro.desktop "$A/pulse-pro.desktop"
 cp packaging/appimage/AppRun "$A/AppRun"; chmod +x "$A/AppRun"

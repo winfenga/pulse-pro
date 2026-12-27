@@ -84,3 +84,11 @@ bash /mnt/c/.../pulse-pro/tools/pkb-deb.sh   # 及 pkb-deb2 / pkb-rpm / pkb-appi
 # Windows（MSI + ZIP 核对）：
 powershell -NoProfile -ExecutionPolicy Bypass -File <pulse-pro>\tools\pkb-wix.ps1
 ```
+
+## 7. 提示词模板随包附带（M12 / K.6）
+
+- 源文件：`docs/prompt-templates.md`（pulse-run / pulse-tee / pcast / ptee 模板 + cast.toml 配置 + 看哪里）。
+- deb：`/usr/share/pulse/prompt-templates.md`（pkb-deb.sh）；rpm：同路径（spec %install/%files）。
+- AppImage：`usr/share/pulse/prompt-templates.md`（pkb-appimage.sh）。
+- MSI：BinariesComp 内 `PromptTpl`（INSTALLDIR）。
+- ZIP/便携：随根级文件分发（与 LICENSE 同列）。

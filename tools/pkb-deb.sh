@@ -8,6 +8,9 @@ go build -trimpath -ldflags "-s -w -X main.version=v${V}" -o pulsed ./cmd/pulsed
 rm -rf packaging/deb/opt; mkdir -p packaging/deb/opt/pulse-pro packaging/deb/usr/bin
 cp pulsed packaging/deb/opt/pulse-pro/pulsed
 ln -sf /opt/pulse-pro/pulsed packaging/deb/usr/bin/pulsed
+# M12：提示词模板随包附带（K.6 / prompt-templates.md）
+mkdir -p packaging/deb/usr/share/pulse
+cp docs/prompt-templates.md packaging/deb/usr/share/pulse/prompt-templates.md
 mkdir -p dist
 rm -f "dist/pulse-pro_${V}_amd64.deb"
 STAGE=/tmp/pulse-deb-stage

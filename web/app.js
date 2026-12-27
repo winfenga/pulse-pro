@@ -41,6 +41,7 @@
     attrSeries: [],      // 进程归因序列（/api/v1/process-history）
     attrKey: "process.cpu.util",
     wsIntervalMs: 1000,  // WS 订阅间隔（FX-11 高频守卫用：≤100ms 自动禁用涟漪）
+    casts: new Map(),    // castId -> {meta, lines[], progress, gap}（K.5/K.6：M12 stream/progress 组件数据源）
   };
   const BUF_CAP = 3600;
 
@@ -165,6 +166,9 @@
             (msg.alerts.length > 1 ? " 等 " + msg.alerts.length + " 条" : ""));
         }
         loadAlerts();
+      } else if (msg.type === "cast_hello" || msg.type === "cast_chunk" ||
+        msg.type === "cast_progress" || msg.type === "cast_end" || msg.type === "cast_gap") {
+        castFrame(msg); // M12：cast 帧入 state.casts（stream_panel / progress_panel 数据源）
       }
     };
     ws.onclose = () => {
@@ -177,6 +181,59 @@
       seedHistory();
       setTimeout(connectWS, 2000);
     };
+  }
+
+  // ── M12 cast 帧（K.4/K.5/K.6）：cast_hello(cast meta) / cast_chunk(seq 文本) /
+  //    cast_progress(进度推断) / cast_end(终态) / cast_gap(丢弃标注)。只入环不渲染总览，
+  //    消费方 = 编辑器 stream_panel / progress_panel（paintAll 每秒读 state.casts）。
+  function castFrame(m) {
+    const id = m.castId || (m.cast && m.cast.castId);
+    if (!id) return;
+    let c = state.casts.get(id);
+    if (!c) {
+      c = { id, lines: [], progress: null, gap: null, meta: null, seq: 0 };
+      state.casts.set(id, c);
+    }
+    if (m.type === "cast_hello" && m.cast) {
+      c.meta = m.cast;
+      if (m.cast.progress) c.progress = m.cast.progress; // hello meta 自带最近进度（K.5）
+      // K.4 补帧握手：headless/断连恢复下 WS 存活窗口短 → hello 即 ack 拿全量历史帧
+      if (state.ws && state.ws.readyState === 1) {
+        state.ws.send(JSON.stringify({ type: "cast_ack", castId: id, lastSeq: 0 }));
+      }
+    }
+    if (m.type === "cast_chunk") {
+      c.lines.push({ ts: m.ts, seq: m.seq, ch: m.ch || "o", text: m.text || "" });
+      if (c.lines.length > 400) c.lines.splice(0, c.lines.length - 400);
+      c.seq = m.seq || c.seq;
+      if (c.meta && c.meta.state !== "running") c.meta.state = "running";
+    }
+    if (m.type === "cast_progress" && m.progress) {
+      c.progress = m.progress;
+      if (c.meta) c.meta.quality = m.progress.quality || c.meta.quality;
+    }
+    if (m.type === "cast_end" && m.cast) { c.meta = m.cast; c.ended = true; }
+    if (m.type === "cast_gap") c.gap = { from: m.from, to: m.to, reason: m.reason || "dropped" };
+    if (state.casts.size > 32) { // 留存上限：只留最近 32 个（K.6 不无限涨）
+      for (const k of state.casts.keys()) {
+        if (state.casts.size <= 32) break;
+        state.casts.delete(k);
+      }
+    }
+  }
+
+  // ── M12：REST 兜底填 state.casts（headless 虚拟时间 vs WS 实时竞态下，
+  //     画布首绘不等 hello；与 seedHistory 同思路，2s 轮询保持新鲜）──
+  async function loadCasts() {
+    try {
+      const res = await api("/api/v1/casts");
+      for (const c of res.casts || []) {
+        let e = state.casts.get(c.castId);
+        if (!e) { e = { id: c.castId, lines: [], progress: null, gap: null, meta: null }; state.casts.set(c.castId, e); }
+        e.meta = c;
+        if (c.progress) e.progress = c.progress;
+      }
+    } catch { /* 401/断连：下次轮询再试 */ }
   }
 
   function pushSample(s) {
@@ -1376,6 +1433,8 @@
   seedHistory();
   loadAlerts();
   setInterval(loadAlerts, 3000);
+  loadCasts();
+  setInterval(loadCasts, 2000);
   loadAttribution();
   setInterval(loadAttribution, 3000);
   loadNodes();

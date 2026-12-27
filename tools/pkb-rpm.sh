@@ -9,6 +9,8 @@ rm -rf "$R/BUILDROOT" "$R/RPMS" "$R/BUILD"
 mkdir -p "$R/SOURCES" "$R/BUILD" "$R/RPMS"
 cp pulsed "$R/SOURCES/pulsed"
 cp packaging/deb/etc/systemd/system/pulsed.service "$R/SOURCES/pulsed.service"
+# M12：提示词模板随包附带
+cp docs/prompt-templates.md "$R/SOURCES/prompt-templates.md"
 rpmbuild -bb --define "_topdir $(pwd)/$R" "$R/SPECS/pulse-pro.spec"
 RPM=$(ls "$R"/RPMS/x86_64/pulse-pro-*.rpm | head -1)
 ls -la "$RPM"

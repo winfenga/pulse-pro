@@ -36,6 +36,7 @@
         <File Id="PulsedExe" Source="..\..\pulsed.exe" KeyPath="yes" />
         <File Id="LicenseF" Source="..\..\LICENSE" />
         <File Id="UninstallPs" Source="..\..\uninstall.ps1" />
+        <File Id="PromptTpl" Source="..\..\docs\prompt-templates.md" />
         <RegistryValue Root="HKLM" Key="Software\Pulse Pro" Name="InstallDir"
                        Type="string" Value="[INSTALLDIR]" />
       </Component>

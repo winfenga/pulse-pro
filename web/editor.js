@@ -16,11 +16,13 @@
     ["log_stream", "日志流"], ["process_table", "进程表"], ["sparkline", "迷你曲线"],
     ["web_panel", "网页嵌入（iframe）"], ["webview_panel", "本地壳 WebView"],
     ["snapshot_card", "快照卡片"], ["link_card", "链接卡片"], ["embed_widget", "官方 embed"],
+    ["stream_panel", "cast 流（K.6）"], ["progress_panel", "cast 进度（K.5）"],
   ];
   const DEF_SPAN = {
     value_card: 3, line: 8, stacked_area: 12, gauge: 4, heatmap: 6,
     topology: 4, log_stream: 4, process_table: 12, sparkline: 3,
     web_panel: 6, webview_panel: 6, snapshot_card: 4, link_card: 3, embed_widget: 4,
+    stream_panel: 6, progress_panel: 4,
   };
   const DEFAULT_KEY = {
     value_card: "cpu.total.util", line: "cpu.total.util", stacked_area: "power.process.estimate",
@@ -29,6 +31,8 @@
   };
   // I.3 嵌入五类（无 metricKey，走 embed 配置）
   const EMBED_TYPES = ["web_panel", "webview_panel", "snapshot_card", "link_card", "embed_widget"];
+  // M12 cast 两类（K.5/K.6：数据源 = WS cast 帧入的 PP.state.casts；castId 空 = 自动选最新活跃）
+  const CAST_TYPES = ["stream_panel", "progress_panel"];
   const EMBED_MODE = { web_panel: "iframe", webview_panel: "webview", snapshot_card: "snapshot", link_card: "link", embed_widget: "widget" };
   // H.6 embedStatus → 图标/文字/色（状态色语义全局唯一且配图标/文字）
   const EMBED_STATUS = {
@@ -44,6 +48,13 @@
   // Flame Bar（附录 J）：组件级 barTexture 经 PP.barCfg 解析（FX 档位门控 + 布局/全局覆盖）
   const flameCfg = (c) => (PP.barCfg ? PP.barCfg(c) : null);
   const embedDom = (u) => { try { return new URL(u).host; } catch { return ""; } };
+  const escT = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  // cast 选择：c.castId 指定 → 该会话；否则最近 running；否则最后一个
+  const castSel = (c) => {
+    const all = Array.from(PP.state.casts.values());
+    if (c.castId) return all.find((x) => x.id === c.castId) || null;
+    return all.filter((x) => x.meta && x.meta.state === "running").pop() || all[all.length - 1] || null;
+  };
 
   const ed = {
     layout: null, names: [], activeName: "", sel: null, booted: false,
@@ -97,6 +108,40 @@
       el.className = "ed-cbody ed-log";
       el.innerHTML = ed.logLines.map((l) => `<span class="${l.s}">${l.t}</span>`).join("");
       el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (c.type === "stream_panel") {
+      const cc = castSel(c);
+      el.className = "ed-cbody ed-log";
+      if (!cc) {
+        el.innerHTML = `<span class="empty">无 cast 会话（pulse-run / pulse-tee 上报后出现）</span>`;
+        return;
+      }
+      const lines = cc.lines.slice(-40);
+      el.innerHTML =
+        (cc.gap ? `<span class="warn">gap ${cc.gap.from}-${cc.gap.to}（${escT(cc.gap.reason)}）</span>` : "") +
+        (cc.meta && cc.meta.cmd ? `<span class="unit">$ ${escT(cc.meta.cmd)}</span>` : "") +
+        lines.map((l) => `<span class="${l.ch === "e" ? "warn" : ""}">${l.ts ? new Date(l.ts).toLocaleTimeString("zh-CN", { hour12: false }) : ""} ${l.ch === "e" ? "E " : ""}${escT(l.text)}</span>`).join("");
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    if (c.type === "progress_panel") {
+      const cc = castSel(c);
+      el.className = "ed-cbody ed-gauge";
+      const p = cc && cc.progress;
+      if (!p) {
+        el.innerHTML = `<span class="unit">${cc ? "等 cast_progress 帧（K.5 进度推断）" : "无 cast 会话"}</span>`;
+        return;
+      }
+      const pct = p.pct != null ? Math.max(0, Math.min(100, p.pct))
+        : (p.current != null && p.total ? Math.min(100, p.current / p.total * 100) : 0);
+      const fc = flameCfg(c); // J.7：Flame Bar 联动（barTexture 预设 + bindToValue 强度随进度）
+      const qi = fc && fc.bindToValue ? (fc.intensity * (0.3 + 0.7 * pct / 100)).toFixed(2) : (fc ? fc.intensity : 0);
+      const qIco = p.quality === "verified" ? "✓" : p.quality === "heartbeat" ? "◉" : "◌";
+      el.innerHTML =
+        `<span class="num" style="font-size:20px;font-weight:800">${pct.toFixed(1)}%</span>
+        <span class="track"><span class="fill${fc ? " bt-fill bt-" + fc.preset : ""}" style="width:${pct}%;${fc ? `--bt-i:${qi};--bt-speed:${fc.speed}` : `background:${cssv("--data-1", "#33BBEE")}`}">${fc && fc.capGlow ? `<span class="bt-cap" style="--bt-i:${qi}"></span>` : ""}</span></span>
+        <span class="unit" style="font-size:10px;color:var(--text-secondary)">${qIco} ${escT(p.quality || "?")} · ${escT(p.kind || "?")}${p.stalled ? " · stalled" : ""}${p.elapsed ? " · " + escT(p.elapsed) : ""}${p.remaining ? " 余 " + escT(p.remaining) : ""}${p.note ? " · " + escT(p.note) : ""}${p.lastLine ? " · 末行 " + escT(p.lastLine.slice(0, 40)) : ""}</span>`;
       return;
     }
     if (c.type === "process_table") {
@@ -534,7 +579,7 @@
     const p = c.position;
     const isEmbed = EMBED_TYPES.includes(c.type);
     const e = c.embed || {};
-    const barTypes = ["gauge", "value_card", "process_table"]; // J.7：仅条状类允许 barTexture
+    const barTypes = ["gauge", "value_card", "process_table", "progress_panel"]; // J.7：仅条状类允许 barTexture
     box.innerHTML = `<span class="ed-props-title">属性 · ${c.type}</span>
       <span class="ed-metric">id=${c.id} · col ${p.colStart}+${p.colSpan} · row ${p.row}+${p.rowSpan}</span>
       <label>标题<input data-f="title" value="${esc(c.title)}"></label>` +
@@ -551,6 +596,7 @@
       <label><input data-f="epause" type="checkbox" ${e.pauseWhenHidden !== false ? "checked" : ""}>不可见暂停</label>
       <button class="btn btn-xs" data-f="eprobe">探测嵌入许可（H.6）</button>
       ` : `
+      ` + (CAST_TYPES.includes(c.type) ? `<label>castId<input data-f="castId" value="${esc(c.castId || "")}" placeholder="空 = 最新活跃 cast"></label>` : "") + `
       <label>metricKey<input data-f="key" list="ed-keys" value="${esc(c.metric.key)}">
         <datalist id="ed-keys">${Array.from(PP.state.caps.keys()).map((k) => `<option value="${k}">`).join("")}</datalist></label>
       <label>aggregate<select data-f="agg">${["last", "avg", "sum", "max", "min"].map((a) => `<option${a === (c.metric.aggregate || "last") ? " selected" : ""}>${a}</option>`).join("")}</select></label>
@@ -601,6 +647,7 @@
       else if (f === "line") c.threshold.line = v;
       else if (f === "refresh") c.refreshMs = +v;
       else if (f === "desc") c.description = v;
+      else if (f === "castId") { c.castId = v; paintAll(); }
       paintAll();
     };
     const probe = box.querySelector("[data-f=eprobe]");
@@ -620,7 +667,7 @@
   // ── 组件库抽屉（B.5：点击加入画布首个空行） ──
   function paintLib() {
     const lib = $("#ed-lib");
-    lib.innerHTML = `<span class="ed-lib-title">组件库（B.6 九类）</span>` +
+    lib.innerHTML = `<span class="ed-lib-title">组件库（B.6 + I.3 + M12 共 ${TYPES.length} 类）</span>` +
       TYPES.map(([t, label]) => `<button class="btn" data-t="${t}">${label} · 默认跨 ${DEF_SPAN[t]} 列</button>`).join("");
     lib.onclick = (ev) => {
       const b = ev.target.closest("button[data-t]"); if (!b) return;
@@ -634,6 +681,7 @@
     const n = comps.filter((c) => c.type === type).length + 1;
     const key = DEFAULT_KEY[type] && capSup(DEFAULT_KEY[type]) ? DEFAULT_KEY[type] : firstSupportedKey();
     const isEmbed = EMBED_TYPES.includes(type);
+    const isCast = CAST_TYPES.includes(type);
     const c = isEmbed ? {
       id: type + "-" + n + "-" + Date.now().toString(36), type,
       title: (TYPES.find((x) => x[0] === type) || [type, type])[1] + " " + n,
@@ -646,6 +694,15 @@
       embed: { mode: EMBED_MODE[type], url: "", status: "unknown", source: typSource(type),
         sandbox: ["allow-scripts", "allow-forms"], allow: "fullscreen",
         refreshMs: 0, pauseWhenHidden: true, renderIntervalMs: 30000, openOriginal: true },
+    } : isCast ? {
+      id: type + "-" + n + "-" + Date.now().toString(36), type,
+      title: (TYPES.find((x) => x[0] === type) || [type, type])[1] + " " + n,
+      castId: "", // 空 = 自动选最新活跃 cast；属性面板可改指定
+      metric: { key: "cpu.total.util", aggregate: "last", unit: "", processAttribution: false },
+      position: { colStart: 1, row, colSpan: DEF_SPAN[type], rowSpan: 1 },
+      color: "--data-1", timeRange: "5min",
+      threshold: { warn: 0, danger: 0, line: false },
+      refreshMs: 1000, description: "",
     } : {
       id: type + "-" + n + "-" + Date.now().toString(36), type,
       title: (TYPES.find((x) => x[0] === type) || [type, type])[1] + " " + n,

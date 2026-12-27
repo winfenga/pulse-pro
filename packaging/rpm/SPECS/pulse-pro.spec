@@ -17,15 +17,17 @@ stream, time-series store with automatic downsampling, alert engine,
 multi-node aggregation, tray (Windows) and systemd service (E.4).
 
 %install
-mkdir -p %{buildroot}/opt/pulse-pro %{buildroot}/usr/bin %{buildroot}/etc/systemd/system
+mkdir -p %{buildroot}/opt/pulse-pro %{buildroot}/usr/bin %{buildroot}/etc/systemd/system %{buildroot}/usr/share/pulse
 install -m 755 %{_sourcedir}/pulsed %{buildroot}/opt/pulse-pro/pulsed
 install -m 644 %{_sourcedir}/pulsed.service %{buildroot}/etc/systemd/system/pulsed.service
+install -m 644 %{_sourcedir}/prompt-templates.md %{buildroot}/usr/share/pulse/prompt-templates.md
 ln -sf /opt/pulse-pro/pulsed %{buildroot}/usr/bin/pulsed
 
 %files
 /opt/pulse-pro/pulsed
 /etc/systemd/system/pulsed.service
 /usr/bin/pulsed
+/usr/share/pulse/prompt-templates.md
 
 %post
 id -u pulse >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin pulse
