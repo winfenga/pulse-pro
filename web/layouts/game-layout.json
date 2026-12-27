@@ -54,6 +54,11 @@
       "position": { "colStart": 7, "row": 5, "colSpan": 4, "rowSpan": 1 },
       "color": "--data-4", "timeRange": "5min", "threshold": { "warn": 0, "danger": 0, "line": false },
       "barTexture": { "preset": "flame", "intensity": 0.7, "speed": 1, "bindToValue": true, "capGlow": true },
-      "refreshMs": 1000, "description": "K.5 进度推断 + J.7 Flame Bar 联动" }
+      "refreshMs": 1000, "description": "K.5 进度推断 + J.7 Flame Bar 联动" },
+    { "id": "g-agent-audit", "type": "agent_audit_panel", "title": "审计日志",
+      "metric": { "key": "cpu.total.util", "aggregate": "last", "unit": "", "processAttribution": false },
+      "position": { "colStart": 1, "row": 6, "colSpan": 12, "rowSpan": 1 },
+      "color": "--data-3", "timeRange": "5min", "threshold": { "warn": 0, "danger": 0, "line": false },
+      "refreshMs": 5000, "description": "M14：GET /api/v1/audit 尾（embed/control/layout_save/agent_snapshot）" }
   ]
 }

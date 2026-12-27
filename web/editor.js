@@ -17,12 +17,14 @@
     ["web_panel", "网页嵌入（iframe）"], ["webview_panel", "本地壳 WebView"],
     ["snapshot_card", "快照卡片"], ["link_card", "链接卡片"], ["embed_widget", "官方 embed"],
     ["stream_panel", "cast 流（K.6）"], ["progress_panel", "cast 进度（K.5）"],
+    ["agent_audit_panel", "审计日志（M14）"],
   ];
   const DEF_SPAN = {
     value_card: 3, line: 8, stacked_area: 12, gauge: 4, heatmap: 6,
     topology: 4, log_stream: 4, process_table: 12, sparkline: 3,
     web_panel: 6, webview_panel: 6, snapshot_card: 4, link_card: 3, embed_widget: 4,
     stream_panel: 6, progress_panel: 4,
+    agent_audit_panel: 6,
   };
   const DEFAULT_KEY = {
     value_card: "cpu.total.util", line: "cpu.total.util", stacked_area: "power.process.estimate",
@@ -58,7 +60,7 @@
 
   const ed = {
     layout: null, names: [], activeName: "", sel: null, booted: false,
-    timer: 0, procs: [], logLines: [],
+    timer: 0, procs: [], logLines: [], audit: null, auditTs: 0,
   };
   const q = new URLSearchParams(location.search); // ?edit=1 进编辑器；?layout=<name> 指定布局（截图/验收用）
 
@@ -142,6 +144,32 @@
         `<span class="num" style="font-size:20px;font-weight:800">${pct.toFixed(1)}%</span>
         <span class="track"><span class="fill${fc ? " bt-fill bt-" + fc.preset : ""}" style="width:${pct}%;${fc ? `--bt-i:${qi};--bt-speed:${fc.speed}` : `background:${cssv("--data-1", "#33BBEE")}`}">${fc && fc.capGlow ? `<span class="bt-cap" style="--bt-i:${qi}"></span>` : ""}</span></span>
         <span class="unit" style="font-size:10px;color:var(--text-secondary)">${qIco} ${escT(p.quality || "?")} · ${escT(p.kind || "?")}${p.stalled ? " · stalled" : ""}${p.elapsed ? " · " + escT(p.elapsed) : ""}${p.remaining ? " 余 " + escT(p.remaining) : ""}${p.note ? " · " + escT(p.note) : ""}${p.lastLine ? " · 末行 " + escT(p.lastLine.slice(0, 40)) : ""}</span>`;
+      return;
+    }
+    // M14：审计日志面板（GET /api/v1/audit 尾；5s 节流缓存，paintAll 每秒只重绘）
+    if (c.type === "agent_audit_panel") {
+      el.className = "ed-cbody ed-log";
+      const now = Date.now();
+      if (!ed.audit || now - ed.auditTs > 5000) {
+        ed.auditTs = now;
+        fetch(tokenUrl("/api/v1/audit?limit=" + (c.auditLimit || 30)))
+          .then((r) => r.json())
+          .then((j) => { ed.audit = j.entries || []; })
+          .catch(() => { });
+      }
+      const es = ed.audit || [];
+      if (!es.length) {
+        el.innerHTML = `<span class="empty">audit.log 暂无条目（embed / control / layout_save / agent_snapshot 触发写入）</span>`;
+        return;
+      }
+      el.innerHTML = es.slice(-30).map((e) => {
+        const t = e.ts ? new Date(e.ts).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+        const det = Object.entries(e).filter(([k]) => k !== "kind" && k !== "ts")
+          .map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join(" ");
+        const cls = e.kind === "agent_snapshot" ? "" : e.kind === "control" ? "warn" : "unit";
+        return `<span class="${cls}">${t} ${escT(e.kind || "")} ${escT(det)}</span>`;
+      }).join("");
+      el.scrollTop = el.scrollHeight;
       return;
     }
     if (c.type === "process_table") {

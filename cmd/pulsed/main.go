@@ -68,6 +68,7 @@ type options struct {
 	shellDemo    bool
 	castKeepDays int
 	castStalled  int
+	agentTok     string // M13：agent 专用凭证（-agent-token；空 = 与主 token 同）
 }
 
 func parseOptions() *options {
@@ -100,6 +101,7 @@ func parseOptions() *options {
 	shellDemo := flag.Bool("shell-demo", false, "每 8s 循环切换模板 + 双向 postMessage 证据日志（M10 验证）")
 	castKeepDays := flag.Int("cast-keep-days", 7, "cast 会话留存天数（K.6 留存期与自动清理；≤0 不按天）")
 	castStalled := flag.Int("cast-stalled", 120, "cast stalled 阈值秒（K.5：无新字节且进程仍在 → 提示级告警，不杀进程）")
+	agentTok := flag.String("agent-token", "", "M13：agent 专用凭证（/api/v1/agent/snapshot?agent_token= 与主 token 并列；pulsed agent CLI 默认用它）")
 	flag.Parse()
 	debugFlag = *debug // M8 N2 修：原在 Parse 前赋值，恒为默认 false（-debug 对 main 侧日志从未生效）
 
@@ -113,6 +115,7 @@ func parseOptions() *options {
 		shellMode: *shellMode, shellURL: *shellURL, shellTmplID: *shellTmpl,
 		shellEngine: *shellEngine, shellDemo: *shellDemo,
 		castKeepDays: *castKeepDays, castStalled: *castStalled,
+		agentTok: *agentTok,
 	}
 	if o.nodeID == "" {
 		hn, err := os.Hostname()
@@ -145,6 +148,9 @@ func main() {
 			return
 		case "why":
 			cliWhy(append([]string{os.Args[0]}, os.Args[2:]...))
+			return
+		case "agent": // M13 L.2：agent CLI（无桌面取快照/audit）；argv 不带程序名（自写扫描器口径）
+			cliAgent(os.Args[2:])
 			return
 		}
 	}
@@ -263,6 +269,7 @@ func runMain(o *options, extStop <-chan struct{}) {
 	})
 	srv := server.New(prov, store, hub, o.tok, o.nodeID, o.dataDir, tdb, engine, agg, rec, castStore)
 	server.SetDebug(o.debug)
+	srv.SetAgentToken(o.agentTok) // M13：agent 专用凭证（空 = 回落主 token 鉴权）
 
 	// M8 托盘（SRS 2.8：托盘常驻迷你曲线）：Windows 实装，其余平台如实跳过
 	if o.trayMode {

@@ -52,6 +52,7 @@ type Server struct {
 	ctrlMu          sync.Mutex                  // 二次确认 token
 	ctrlTokens      map[string]int64            // token -> 过期 ms
 	desiredInterval atomic.Int64                // control set_interval 目标（0=未设置）
+	agentTok        string                      // M13：agent 专用凭证（-agent-token；空=与主 token 同）
 }
 
 func New(prov provider.Provider, store *model.Store, hub *Hub, token, nodeID, dataDir string,
@@ -69,6 +70,8 @@ func New(prov provider.Provider, store *model.Store, hub *Hub, token, nodeID, da
 	}
 	return s
 }
+
+func (s *Server) SetAgentToken(tok string) { s.agentTok = tok }
 
 func kernelOrBuild() string {
 	if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
@@ -132,7 +135,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/auth", s.handleAuth) // 签发只读分享链接（自身免鉴权）
 	mux.HandleFunc("/api/v1/layouts", s.require(s.handleLayouts))
 	mux.HandleFunc("/api/v1/export", s.require(s.handleExport))
-	mux.HandleFunc("/api/v1/agent/snapshot", s.require(s.handleAgentSnapshot))
+	mux.HandleFunc("/api/v1/agent/snapshot", s.handleAgentSnapshot) // M13：内部鉴权（token 或 agent_token）
+	mux.HandleFunc("/api/v1/mcp", s.require(s.handleMCP))
+	mux.HandleFunc("/api/v1/audit", s.require(s.handleAudit))
 	mux.HandleFunc("/api/v1/embed/probe", s.require(s.handleEmbedProbe))
 	mux.HandleFunc("/api/v1/embed/snapshot", s.require(s.handleEmbedSnapshot))
 	mux.HandleFunc("/api/v1/embed/image", s.require(s.handleEmbedImage))
@@ -550,79 +555,7 @@ func (s *Server) handleExport(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleAgentSnapshot：一键快照（L.2/L.3，默认 compact）。
-func (s *Server) handleAgentSnapshot(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	compact := q.Get("compact") != "0"
-	maxItems := 20
-	if m, err := strconv.Atoi(q.Get("maxItems")); err == nil && m > 0 && m <= 200 {
-		maxItems = m
-	}
-	latest := s.store.Latest(nil)
-	metrics := map[string]any{}
-	for _, sm := range latest {
-		metrics[sm.MetricKey] = map[string]any{
-			"value": sm.Value, "unit": sm.Unit, "quality": sm.Quality,
-			"source": sm.Source, "estimate": sm.Estimate, "ts": sm.TS,
-		}
-	}
-	procs := s.store.Processes()
-	topProcs := procs
-	if len(topProcs) > maxItems {
-		topProcs = topProcs[:maxItems]
-	}
-	sup, part, unsup := 0, 0, 0
-	for _, e := range s.caps.Entries {
-		switch e.Support {
-		case model.Supported:
-			sup++
-		case model.Partial:
-			part++
-		default:
-			unsup++
-		}
-	}
-	capEntries := s.caps.Entries
-	if compact && len(capEntries) > maxItems {
-		capEntries = capEntries[:maxItems]
-	}
-	// 告警段（L.3 alerts：活动告警、分级、持续时间、静音状态、最近事件）
-	alertSec := map[string]any{"enabled": s.engine != nil}
-	if s.engine != nil {
-		alertSec["active"] = s.engine.Active()
-		alertSec["stats"] = s.engine.Stats()
-	}
-	histSec := map[string]any{"ringCapacity": 3600, "enabled": s.tdb != nil}
-	if s.tdb != nil {
-		histSec["db"] = s.tdb.Stats()
-	}
-	data := map[string]any{
-		"meta": map[string]any{
-			"schemaVersion": 1, "generatedAt": time.Now().UnixMilli(),
-			"platform": s.caps.Platform, "nodeId": s.nodeID, "seq": s.store.Seq(),
-			"kernelOrBuild": s.caps.KernelOrBuild, "compact": compact,
-		},
-		"capabilities": map[string]any{
-			"total": len(s.caps.Entries), "supported": sup, "partial": part, "unsupported": unsup,
-			"entries": capEntries,
-		},
-		"metrics":   metrics,
-		"processes": map[string]any{"total": len(procs), "top": topProcs},
-		"alerts":    alertSec,
-		"casts":     s.castsSection(maxItems),
-		"history":   histSec,
-		"layouts":   map[string]any{"embedded": true, "dir": s.dataDir},
-		"links": map[string]any{
-			"history":        "/api/v1/history",
-			"historyDb":      "/api/v1/history-db",
-			"processes":      "/api/v1/processes",
-			"processHistory": "/api/v1/process-history",
-			"alerts":         "/api/v1/alerts",
-			"export":         "/api/v1/export",
-		},
-	}
-	writeJSON(w, 200, map[string]any{"status": "success", "data": data, "warnings": []string{}, "truncated": compact})
-}
+// handleAgentSnapshot 移至 agent.go（M13 v2 信封：scope/fields/sinceSeq/nextCursor/agent_token/audit）。
 
 // handleWS：/ws/v1/stream，握手带 Token（G.1）。
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
