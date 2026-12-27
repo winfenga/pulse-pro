@@ -7,9 +7,6 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="conn-banner" class="conn-banner" hidden>
-  <span class="icon">⚠</span> WebSocket 断连，正在重连…（<span id="reconnect-count">0</span> 次）
-</div>
 <div id="shell-strip" class="shell-strip" hidden></div>
 
 <header class="topbar">
@@ -52,6 +49,9 @@
     </span>
   </div>
 </header>
+<div id="conn-banner" class="conn-banner" hidden>
+  <span class="icon">⚠</span> WebSocket 断连，正在重连…（<span id="reconnect-count">0</span> 次）
+</div>
 
 <div class="shell">
   <nav class="sidebar" id="sidebar">

@@ -1,0 +1,16 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "pulsed-ui",
+      "runtimeExecutable": "/home/winfenga/pulse-pro/pulsed",
+      "runtimeArgs": [
+        "-addr", "0.0.0.0:8470",
+        "-provider", "linux",
+        "-token", "wsltest",
+        "-data", "/tmp/pulse-data-ui2"
+      ],
+      "port": 8470
+    }
+  ]
+}
